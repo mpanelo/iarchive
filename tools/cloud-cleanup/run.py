@@ -1,4 +1,4 @@
-"""Guided, opt-in cleanup or read-only recovery from a saved review."""
+"""Guide disposable review preparation, saved cleanup or read-only recovery."""
 
 import argparse
 from contextlib import contextmanager
@@ -36,21 +36,28 @@ def ask_path(question, value):
 
 
 @contextmanager
-def account_session(draft, *, recovery=False, reuse_session=None):
+def account_session(draft, *, recovery=False, preparation=False, reuse_session=None):
     """Separate from read-only preflight auth: writes may occur after yield."""
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise Blocked('Use an interactive Terminal for account access and confirmation')
     require_provider()
-    if recovery:
+    if preparation:
+        if draft is not None or recovery:
+            raise Blocked('Preparation cannot use a saved cleanup selection')
+        print('Read-only preparation: discover the private library and read five disposable album items.')
+        print('Downloads need a separate y/N confirmation. No Photos changes are available in this mode.')
+    elif recovery:
         print('Read-only recovery: look up the attempted target and master IDs. No writes or media downloads.')
     else:
         print('Cleanup moves only the saved selection to Recently Deleted on synced devices.')
         print('Concurrent iCloud edits cannot be prevented. No purge or automatic retry is available.')
-    confirm('Sign in for read-only recovery?' if recovery else 'Sign in for this cleanup?')
+    confirm('Sign in for read-only preparation?' if preparation else
+            'Sign in for read-only recovery?' if recovery else 'Sign in for this cleanup?')
     old_logging = logging.root.manager.disable
     service, run = None, None
     summary = {'schema': 1, 'provider_version': PIN, 'authenticated': False,
-               'scope': 'read_only_cleanup_recovery' if recovery else 'supervised_cleanup',
+               'scope': 'bounded_review_preparation' if preparation else
+                        'read_only_cleanup_recovery' if recovery else 'supervised_cleanup',
                'authentication_attempted': False, 'status': 'stopped', 'modification_requests': 0,
                'started_at': datetime.now(timezone.utc).isoformat()}
     pacer = Pacer()
@@ -70,16 +77,18 @@ def account_session(draft, *, recovery=False, reuse_session=None):
                                      cookie_directory=str(cookies), with_family=False, http_timeout=30)
             if service.requires_2fa:
                 verify_second_factor(service)
-            if service.requires_2sa or authenticated_account(service) != draft['scope']['account_id']:
+            account_id = authenticated_account(service)
+            if service.requires_2sa or (not preparation and account_id != draft['scope']['account_id']):
                 raise Blocked('Account does not match the saved selection')
             root = service._get_webservice_url('ckdatabasews')
             summary['authenticated'] = True
-        with read_guard(pacer, service, draft['scope']) as state:
+        binding = {'account_id': account_id} if preparation else draft['scope']
+        with read_guard(pacer, service, binding) as state:
             state['photo_root'] = root
             zones, errors = discover_zones(service, root)
             if errors or set(zones) != {'private', 'shared'}:
                 raise Blocked('Library discovery was incomplete')
-        yield SimpleNamespace(service=service, root=root, zones=zones, pacer=pacer, summary=summary)
+        yield SimpleNamespace(service=service, root=root, zones=zones, pacer=pacer, summary=summary, run=run)
     except Cancelled:
         summary['status'] = 'cancelled'
         raise
@@ -108,14 +117,24 @@ def main():
     choices = parser.add_mutually_exclusive_group()
     choices.add_argument('--draft', type=Path)
     choices.add_argument('--recover', action='store_true')
+    choices.add_argument('--prepare', action='store_true')
+    parser.add_argument('--primary-run', type=Path, help='Fresh marked drive-run directory for preparation')
+    parser.add_argument('--secondary-run', type=Path)
     parser.add_argument('--run', type=Path, help='Attempted cleanup directory for read-only recovery')
-    parser.add_argument('--album', help='Exact album name for cleanup; never used for recovery')
+    parser.add_argument('--album', help='Exact album name for preparation or cleanup; unused for recovery')
     parser.add_argument('--iarchive', type=Path)
     parser.add_argument('--reuse-session', help='Previously authenticated private cloud-probe run name')
     args = parser.parse_args()
     old_mask = os.umask(0o077)
     flow, connected = None, None
     try:
+        if args.prepare:
+            from prepare_trial import prepare
+            if args.run is not None:
+                raise Blocked('Preparation cannot use an attempted cleanup directory')
+            return prepare(args, account_session)
+        if args.primary_run is not None or args.secondary_run is not None:
+            raise Blocked('Drive-run options require --prepare')
         recovery = args.recover
         if recovery:
             if args.album is not None or args.iarchive is not None:
@@ -175,7 +194,9 @@ def main():
         print('Cancelled. No removal request was sent.')
         return 0
     except (Exception, KeyboardInterrupt) as error:
-        if args.recover:
+        if args.prepare:
+            print('Preparation stopped. No Photos changes were made; retain the private records.')
+        elif args.recover:
             print('Read-only recovery stopped. Original outcomes are unchanged; inspect the retained records.')
         elif connected is not None and connected.summary['modification_requests']:
             print('Stopped. Cloud changes may have occurred. Inspect the saved records and use read-only recovery; do not retry.')

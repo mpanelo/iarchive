@@ -141,11 +141,36 @@ approves a live operation. A read-only preflight receipt cannot authorize remova
 
 ## Windows cleanup trial
 
-Run [Windows setup](windows-testing.md) first. Save a review draft using the
-workflow above, then run from the checkout:
+Run [Windows setup](windows-testing.md) and the [two-drive checks](windows-two-drive-test.md)
+first. Use an album containing exactly five disposable items. Keep both
+drives connected. Run from the checkout:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\scripts\windows\cloud-cleanup.ps1 -Prepare -PrimaryDrive 'D:' -SecondaryDrive 'E:'
+```
+
+Replace the drive letters with yours, or omit them to be prompted.
+
+1. Enter the exact disposable album name. Answer `y` to sign in and capture fresh
+   metadata. Enter credentials and any verification code in Terminal.
+2. Check the item/resource counts and bytes. Answer `y` to download. The limits
+   are 21 resources, 32 MiB each and 64 MiB total.
+3. The helper makes fresh copies on both drives, verifies their bytes and OS
+   topology, then opens the review. All items start kept. Choose items and save
+   the draft; press Enter in Terminal to close the page.
+
+Preparation stops there. It makes no Photos changes. Requests start one second
+apart; throttling or changed metadata stops the run without retry. Downloads and
+private evidence stay in the checkout's `.smoke` directory; drive copies use new
+`iarchive-sandbox\run-<id>` folders. Keep all these folders for the trial.
+Copies on the checkout alone do not prove independent backups.
+
+### Run an approved cleanup
+
+After separately approving the live trial, run:
+
+```powershell
 .\scripts\windows\cloud-cleanup.ps1
 ```
 

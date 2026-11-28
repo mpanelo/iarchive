@@ -1,11 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Guide a saved review through verified-drive cleanup, or read-only recovery.
-Account access and removal each require an explicit y/N confirmation.
+Prepare a disposable review, run saved cleanup, or inspect read-only recovery.
+Account access, downloads and removal require separate y/N confirmations.
 #>
 [CmdletBinding()]
-param([switch]$Recover, [string]$Draft, [string]$Album, [string]$Run)
+param([switch]$Prepare, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run,
+    [string]$PrimaryDrive, [string]$SecondaryDrive)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -14,7 +15,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'cloud-cleanup-common.ps1')
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 try {
-    Invoke-CloudCleanup -RepoRoot $repoRoot -Recover:$Recover -Draft $Draft -Album $Album -Run $Run
+    Invoke-CloudCleanup -RepoRoot $repoRoot -Prepare:$Prepare -Recover:$Recover -Draft $Draft -Album $Album -Run $Run `
+        -PrimaryDrive $PrimaryDrive -SecondaryDrive $SecondaryDrive
 } catch {
     Write-Error $_.Exception.Message -ErrorAction Continue
     exit 1

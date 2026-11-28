@@ -7,9 +7,11 @@ function Invoke-CloudPython {
 }
 
 function Invoke-CloudCleanup {
-    param([string]$RepoRoot, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run)
-    if (($Recover -and ($Draft -or $Album)) -or ($Run -and -not $Recover)) {
-        throw 'Use -Draft and -Album for cleanup, or -Recover with an optional -Run directory.'
+    param([string]$RepoRoot, [switch]$Prepare, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run,
+        [string]$PrimaryDrive, [string]$SecondaryDrive)
+    if (($Prepare -and ($Recover -or $Draft -or $Run)) -or ($Recover -and ($Draft -or $Album)) -or
+        ($Run -and -not $Recover) -or (($PrimaryDrive -or $SecondaryDrive) -and -not $Prepare)) {
+        throw 'Use -Prepare for five disposable album items, cleanup with -Draft/-Album, or -Recover with optional -Run.'
     }
     $environment = $null
     $oldEncoding = [Console]::OutputEncoding
@@ -24,7 +26,22 @@ function Invoke-CloudCleanup {
         $env:UV_PROJECT_ENVIRONMENT = Assert-SafeDirectory (Join-Path $RepoRoot 'tools\cloud-probe\.venv')
         $arguments = @('run', '--locked', '--project', 'tools/cloud-probe', '--python', '3.12',
             'python', 'tools/cloud-cleanup/run.py')
-        if ($Recover) {
+        if ($Prepare) {
+            $exe = Join-Path (Assert-SafeDirectory (Join-Path $RepoRoot 'target\release')) 'iarchive.exe'
+            Assert-Check (Test-Path -LiteralPath $exe -PathType Leaf) 'Run setup.ps1 and test.ps1 first.'
+            Assert-Check (-not ((Get-Item -LiteralPath $exe -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unsafe verifier executable.'
+            if (-not $PrimaryDrive) { $PrimaryDrive = Read-Host 'Primary drive (for example D:; Enter cancels)' }
+            if (-not $SecondaryDrive) { $SecondaryDrive = Read-Host 'Secondary drive (for example E:; Enter cancels)' }
+            if (-not $PrimaryDrive -or -not $SecondaryDrive) { return }
+            $primary = Get-ExternalDriveRoot $PrimaryDrive
+            $secondary = Get-ExternalDriveRoot $SecondaryDrive
+            Assert-Check ($primary -ne $secondary) 'Choose two different drive roots.'
+            $id = [guid]::NewGuid().ToString('N')
+            $first = Get-DriveTestDirectory $primary $id
+            $second = Get-DriveTestDirectory $secondary $id
+            $arguments += @('--prepare', '--iarchive', $exe, '--primary-run', $first, '--secondary-run', $second)
+            if ($Album) { $arguments += @('--album', $Album) }
+        } elseif ($Recover) {
             $arguments += '--recover'
             if ($Run) { $arguments += @('--run', $Run) }
         } else {

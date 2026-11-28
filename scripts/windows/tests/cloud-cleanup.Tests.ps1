@@ -8,10 +8,22 @@ Assert-WindowsHost
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
 $runRoot = New-FreshDirectory (Join-Path $repoRoot ('.smoke\cloud-launcher-tests-' + [guid]::NewGuid().ToString('N')))
 $fixture = New-FreshDirectory (Join-Path $runRoot 'checkout with spaces')
+$release = New-FreshDirectory (Join-Path $fixture 'target\release')
+[IO.File]::WriteAllText((Join-Path $release 'iarchive.exe'), 'not executed')
 $script:expectedEnvironment = Join-Path $fixture 'tools\cloud-probe\.venv'
 $script:captured = @()
 $script:failCommand = $false
 function Assert-UvVersion { }
+function Get-ExternalDriveRoot {
+    param([string]$Drive)
+    Assert-Check ($Drive -in @('D:', 'E:')) 'Unexpected drive selection.'
+    return $Drive + '\'
+}
+function Get-DriveTestDirectory {
+    param([string]$DriveRoot, [string]$RunId)
+    # Never access a real drive in this launcher test.
+    return "$DriveRoot" + "iarchive-sandbox\run-$RunId"
+}
 function Invoke-CloudPython {
     param([string[]]$ArgumentList)
     Assert-Check ($env:UV_PROJECT_ENVIRONMENT -eq $script:expectedEnvironment) 'Wrong cloud environment.'
@@ -30,11 +42,13 @@ $oldLocation = $PWD.Path
 $oldEncoding = [Console]::OutputEncoding.CodePage
 $draft = 'D:\synthetic artifacts\draft.json'
 $attempt = 'E:\synthetic artifacts\cleanup\run'
-foreach ($mode in @('cleanup', 'recovery', 'failure')) {
-    $script:failCommand = $mode -eq 'failure'
+foreach ($mode in @('cleanup', 'recovery', 'failure', 'prepare', 'prepare failure')) {
+    $script:failCommand = $mode -like '*failure'
     $failed = $false
     try {
-        if ($mode -eq 'recovery') {
+        if ($mode -like 'prepare*') {
+            Invoke-CloudCleanup -RepoRoot $fixture -Prepare -PrimaryDrive 'D:' -SecondaryDrive 'E:' -Album 'Synthetic test album'
+        } elseif ($mode -eq 'recovery') {
             Invoke-CloudCleanup -RepoRoot $fixture -Recover -Run $attempt
         } else {
             Invoke-CloudCleanup -RepoRoot $fixture -Draft $draft -Album 'Synthetic test album'
@@ -46,7 +60,16 @@ foreach ($mode in @('cleanup', 'recovery', 'failure')) {
     Assert-Check ($failed -eq $script:failCommand) 'Wrong launcher failure result.'
     Assert-Check ($script:captured -contains '--locked') 'Dependency lock was not enforced.'
     Assert-Check ($script:captured -contains 'tools/cloud-cleanup/run.py') 'Wrong Python entry point.'
-    if ($mode -eq 'recovery') {
+    if ($mode -like 'prepare*') {
+        Assert-Check ($script:captured -contains '--prepare' -and $script:captured -contains '--primary-run' -and
+            $script:captured -contains '--secondary-run') 'Preparation paths were not forwarded.'
+        $first = $script:captured[[array]::IndexOf($script:captured, '--primary-run') + 1]
+        $second = $script:captured[[array]::IndexOf($script:captured, '--secondary-run') + 1]
+        Assert-Check ($first -match '^D:\\iarchive-sandbox\\run-[a-f0-9]{32}$' -and
+            $second -ceq ('E:' + $first.Substring(2))) 'Preparation did not use matching fresh run names.'
+        Assert-Check ($script:captured -notcontains '--draft' -and $script:captured -notcontains '--recover') 'Preparation included cleanup options.'
+        Assert-Check ($script:captured -contains 'Synthetic test album') 'Preparation album was split or missing.'
+    } elseif ($mode -eq 'recovery') {
         Assert-Check ($script:captured -contains '--recover' -and $script:captured -contains $attempt) 'Recovery arguments changed.'
         Assert-Check ($script:captured -notcontains '--iarchive' -and $script:captured -notcontains '--album') 'Recovery included cleanup-only options.'
     } else {
@@ -58,7 +81,10 @@ foreach ($mode in @('cleanup', 'recovery', 'failure')) {
     }
     Assert-Check ($PWD.Path -eq $oldLocation -and [Console]::OutputEncoding.CodePage -eq $oldEncoding) 'Console or location was not restored.'
 }
-foreach ($invalid in @(@{ Recover = $true; Draft = $draft }, @{ Run = $attempt })) {
+foreach ($invalid in @(@{ Recover = $true; Draft = $draft }, @{ Run = $attempt },
+    @{ Prepare = $true; Recover = $true }, @{ Prepare = $true; Draft = $draft },
+    @{ PrimaryDrive = 'D:' },
+    @{ Prepare = $true; PrimaryDrive = 'D:'; SecondaryDrive = 'D:' })) {
     $rejected = $false
     try { Invoke-CloudCleanup -RepoRoot $fixture @invalid } catch { $rejected = $true }
     Assert-Check $rejected 'Invalid mode combination was accepted.'
