@@ -124,15 +124,17 @@ Windows reported D: and E: on distinct physical disks (1 and 2).
 | Copy and recovery | Passed; 12 files verified and both backup bundles restored into separate state directories. |
 | Failure guards | Corruption, missing-file and unavailable-folder checks passed. Restored directory identity stayed stable. |
 | Review and restore | Passed; three metadata groups, four quarantined/restored files and two cycles. Download recovery passed with two unchanged-analysis cache hits. |
-| Interruption | **NOT VERIFIED.** The 512 MiB replication run completed and byte verification passed, but the watcher never observed an incomplete partial. |
+| Interruption | Passed on rerun with `29d26f2`: a 512 MiB copy was interrupted, resumed and deeply verified. |
 
-The interruption run lasted about 32 seconds in total; the reports do not isolate
-copy duration or prove why observation failed. The watcher used directory-listed
-`FileInfo.Length`, which can be cached. It now queries an open file handle; see
-[Microsoft's file-size documentation](https://learn.microsoft.com/en-us/dotnet/api/system.io.fileinfo.length).
-Windows retesting of that change remains pending. Repeat only the interruption
-step and retain the other passing results. Raw reports remain private and
-untracked. No live cloud cleanup was tested by these scripts.
+The first interruption attempt completed normally in about 32 seconds without
+catching a partial. Commit `29d26f2e40aac8ad531be3082a90e4bad81439ad` changed the
+watcher to query an open handle instead of cached directory sizes. A supplied
+rerun summary on the same PowerShell version and D:/E: records `passed: true`
+and `interruption.status: PASSED` for 536,870,912 bytes. The script requires
+RUNNING/NOT VERIFIED state after interruption, successful resume/deep verification,
+unchanged source bytes/timestamps and an unchanged retained-partial hash.
+The rerun's detailed reports were not included with that summary. Raw reports
+remain private and untracked. No live cloud cleanup was tested by these scripts.
 
 ### macOS gallery and script checks — 2026-10-11
 
