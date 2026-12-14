@@ -66,7 +66,7 @@ def check_throttle(status, headers, value):
         code = item.get("serverErrorCode")
         if category is None and code in ("THROTTLED", "SERVICE_UNAVAILABLE", "TRY_AGAIN_LATER"):
             category = code
-        if "retryAfter" in item:
+        if item.get("retryAfter") is not None:
             retry_hint = True
             delay = retry_seconds(item["retryAfter"])
             if delay is not None:

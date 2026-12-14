@@ -17,6 +17,14 @@ The evidence cannot establish whether Apple limited requests, returned a
 service error or supplied a retry hint. It also cannot establish whether
 the credentials were accepted. There is no known retry interval.
 
+## Reproduced script bug
+
+A synthetic HTTP 200 response with `{"success":true,"retryAfter":null}` was
+incorrectly classified as a pause. The guard now ignores null retry hints.
+HTTP 429/503, recognized pause codes, `Retry-After` headers and non-null
+retry hints still stop the run without retrying. The original responses
+were not recorded, so this does not prove what caused the Windows failures.
+
 ## How to review
 
 Start with [the simulated preparation test](../tools/cloud-probe/test_cloud_preparation.py)

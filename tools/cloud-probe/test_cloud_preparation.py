@@ -133,42 +133,66 @@ class CloudPreparationTests(unittest.TestCase):
         self.account_runs = runs
         return code, summaries, authenticate, output.getvalue()
 
-    def test_sign_in_pause_stops_preparation(self):
+    def test_sign_in_obeys_retry_signals(self):
         def sign_in(*args, **kwargs):
             request = Request('POST', f'https://{endpoint}?token=SECRET').prepare()
             HTTPAdapter().send(request)
+            return self.service
 
         cases = (
             (503, None, 'setup.icloud.com/setup/ws/1/accountLogin', 'iCloud account login',
-             'HTTP_SERVICE_UNAVAILABLE', b'SECRET'),
+             'HTTP_SERVICE_UNAVAILABLE', b'SECRET', {}),
             (429, 17, 'idmsa.apple.com/appleauth/auth/signin/init', 'sign-in initiation',
-             'HTTP_RATE_LIMIT', b'{"serverErrorCode":"SECRET"}'),
+             'HTTP_RATE_LIMIT', b'{"serverErrorCode":"SECRET"}', {'Retry-After': '17'}),
             (200, None, 'idmsa.apple.com/appleauth/auth/signin/complete', 'sign-in completion',
-             'TRY_AGAIN_LATER', b'{"serverErrorCode":"TRY_AGAIN_LATER","reason":"SECRET"}'),
+             'TRY_AGAIN_LATER', b'{"serverErrorCode":"TRY_AGAIN_LATER","retryAfter":null,"reason":"SECRET"}', {}),
             (200, None, 'setup.icloud.com/setup/ws/1/validate', 'session validation',
-             'RETRY_HINT', b'{"retryAfter":"SECRET"}'),
+             'RETRY_HINT', b'{"retryAfter":"SECRET"}', {}),
+            (429, None, 'idmsa.apple.com/appleauth/auth/signin/init', 'sign-in initiation',
+             'HTTP_RATE_LIMIT', b'{"retryAfter":null}', {}),
+            (503, None, 'setup.icloud.com/setup/ws/1/accountLogin', 'iCloud account login',
+             'HTTP_SERVICE_UNAVAILABLE', b'{"retryAfter":null}', {}),
+            (200, 0, 'setup.icloud.com/setup/ws/1/validate', 'session validation',
+             'RETRY_HINT', b'{"retryAfter":0}', {}),
+            (200, None, 'setup.icloud.com/setup/ws/1/accountLogin', 'iCloud account login',
+             None, b'{"success":true,"retryAfter":null}', {}),
         )
-        for status, delay, endpoint, stage, category, body in cases:
+        for status, delay, endpoint, stage, category, body, headers in cases:
             response = Response()
             response.status_code = status
             response.raw = io.BytesIO(body)
             response.headers['Content-Type'] = 'application/json'
-            if delay is not None:
-                response.headers['Retry-After'] = str(delay)
-            with self.subTest(category=category), patch.object(HTTPAdapter, 'send', return_value=response) as send:
-                code, summaries, authenticate, output = self.invoke(('y',), sign_in=sign_in)
-                self.assertEqual(code, 1, output)
+            response.headers.update(headers)
+            auth_requests = []
+            def send(adapter, request, **kwargs):
+                if request.url.startswith(f'https://{endpoint}?'):
+                    auth_requests.append(request)
+                    return response
+                return self.send(adapter, request, **kwargs)
+            with self.subTest(status=status, category=category, delay=delay), \
+                    patch.object(HTTPAdapter, 'send', send):
+                answers = ('y', '') if category is None else ('y',)
+                code, summaries, authenticate, output = self.invoke(answers, sign_in=sign_in)
                 authenticate.assert_called_once()
-                send.assert_called_once()
+                self.assertEqual(len(auth_requests), 1)
+                self.assertEqual(self.fixture.gets, [])
+                self.assertEqual(summaries[0]['modification_requests'], 0)
+                self.assertNotIn('SECRET', json.dumps(summaries))
+                if category is None:
+                    self.assertEqual(code, 0, output)
+                    self.assertTrue(summaries[0]['authenticated'])
+                    self.assertFalse(summaries[0]['rate_limited'])
+                    self.assertEqual(summaries[0]['status'], 'cancelled')
+                    self.assertTrue((self.account_runs[0] / 'preparation-baseline-private.json').is_file())
+                    continue
+                self.assertEqual(code, 1, output)
                 self.assertTrue(summaries[0]['rate_limited'])
                 self.assertEqual(summaries[0]['retry_after_seconds'], delay)
-                self.assertEqual(summaries[0]['modification_requests'], 0)
                 self.assertEqual(summaries[0]['http_status'], status)
                 self.assertEqual(summaries[0]['error_category'], category)
                 self.assertEqual(summaries[0]['request_stage'], stage)
-                self.assertNotIn('SECRET', json.dumps(summaries))
                 self.assertIn(f'during {stage} (HTTP {status}, {category})', output)
-                self.assertIn('No usable retry interval' if delay is None else '17 seconds', output)
+                self.assertIn('No usable retry interval' if delay is None else f'{delay} seconds', output)
                 self.assertIn('No automatic retry', output)
                 self.assertIn('No Photos changes', output)
 
