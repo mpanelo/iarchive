@@ -27,9 +27,12 @@ class ChangesBlocked(Exception):
 
 
 class ChangesThrottled(ChangesBlocked):
-    def __init__(self, delay):
+    def __init__(self, delay, status, category):
         super().__init__("Cloud service requested a pause; stopped without retrying")
         self.retry_after_seconds = delay
+        self.http_status = status
+        self.category = category
+        self.stage = "cloud access"
 
 
 def retry_seconds(value):
@@ -57,17 +60,21 @@ def check_throttle(status, headers, value):
     for item in tuple(candidates):
         if isinstance(item.get("records"), list):
             candidates.extend(record for record in item["records"] if isinstance(record, dict))
-    throttled = status in (429, 503) or header is not None
+    category = None
+    retry_hint = header is not None
     for item in candidates:
-        if item.get("serverErrorCode") in ("THROTTLED", "SERVICE_UNAVAILABLE", "TRY_AGAIN_LATER"):
-            throttled = True
+        code = item.get("serverErrorCode")
+        if category is None and code in ("THROTTLED", "SERVICE_UNAVAILABLE", "TRY_AGAIN_LATER"):
+            category = code
         if "retryAfter" in item:
-            throttled = True
+            retry_hint = True
             delay = retry_seconds(item["retryAfter"])
             if delay is not None:
                 delays.append(delay)
-    if throttled:
-        raise ChangesThrottled(max(delays) if delays else None)
+    if category is None:
+        category = {429: "HTTP_RATE_LIMIT", 503: "HTTP_SERVICE_UNAVAILABLE"}.get(status)
+    if category or retry_hint:
+        raise ChangesThrottled(max(delays, default=None), status, category or "RETRY_HINT")
 
 
 def canonical(value):

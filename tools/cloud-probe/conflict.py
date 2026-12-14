@@ -15,6 +15,7 @@ import stat
 import sys
 import time
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from album import collect_album, safe_record
 from album import CORE_KEYS, RESOURCE_KEYS
@@ -25,6 +26,18 @@ from probe import (PIN, ProbeBlocked, allowed_request, authenticated_account, di
 
 
 INTERVAL = 1.0
+AUTH_STAGES = {
+    "/appleauth/auth/signin/init": "sign-in initiation",
+    "/appleauth/auth/signin/complete": "sign-in completion",
+    "/appleauth/auth/repair/complete": "account repair",
+    "/appleauth/auth": "verification options",
+    "/appleauth/auth/verify/trusteddevice/securitycode": "trusted device verification",
+    "/appleauth/auth/verify/phone": "phone verification request",
+    "/appleauth/auth/verify/phone/securitycode": "phone code verification",
+    "/appleauth/auth/2sv/trust": "device trust",
+    "/setup/ws/1/accountLogin": "iCloud account login",
+    "/setup/ws/1/validate": "session validation",
+}
 MAX_RESPONSE = 256 * 1024
 MAX_SECONDS = 45
 CONFIRMATION = "TRY ONE STALE FAVORITE"
@@ -147,6 +160,7 @@ def read_guard(pacer, service=None, binding=None):
                 check_throttle(response.status_code, response.headers, None)
             return response
         except ChangesThrottled as error:
+            error.stage = AUTH_STAGES.get(urlsplit(request.url).path, error.stage)
             pacer.pause = error
             response.close()
             raise

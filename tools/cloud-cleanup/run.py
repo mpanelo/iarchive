@@ -95,6 +95,16 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
     except Blocked:
         raise
     except (Exception, KeyboardInterrupt):
+        if pacer.pause is not None:
+            pause = pacer.pause
+            delay = pause.retry_after_seconds
+            timing = ('No usable retry interval was provided.' if delay is None else
+                      f'Apple requested a pause of {delay} seconds.')
+            raise Blocked(
+                f'Apple requested a pause during {pause.stage} '
+                f'(HTTP {pause.http_status}, {pause.category}). '
+                f'{timing} No automatic retry was attempted.'
+            ) from None
         raise Blocked('Cloud operation stopped. Inspect the retained cleanup records before any further action') from None
     finally:
         try:
@@ -105,7 +115,10 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
                 summary['finished_at'] = datetime.now(timezone.utc).isoformat()
                 summary['rate_limited'] = pacer.pause is not None
                 if pacer.pause is not None:
-                    summary['retry_after_seconds'] = pacer.pause.retry_after_seconds
+                    summary.update(retry_after_seconds=pacer.pause.retry_after_seconds,
+                                   http_status=pacer.pause.http_status,
+                                   error_category=pacer.pause.category,
+                                   request_stage=pacer.pause.stage)
                 if run is not None:
                     save_new(run / 'summary.json', summary)
             finally:

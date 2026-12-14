@@ -10,7 +10,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from requests import Request
+from requests import Request, Response
 from requests.adapters import HTTPAdapter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-cleanup'))
@@ -107,7 +107,7 @@ class CloudPreparationTests(unittest.TestCase):
                 report['manifest_sha256'] = hashlib.sha256(raw).hexdigest()
         return report, digest
 
-    def invoke(self, answers=('y', 'y', ''), *, roots=None, model_drives=True):
+    def invoke(self, answers=('y', 'y', ''), *, roots=None, model_drives=True, sign_in=None):
         roots = roots or self.drives()
         runs, output = [], io.StringIO()
         def private_run(_repo):
@@ -120,7 +120,7 @@ class CloudPreparationTests(unittest.TestCase):
                                        '--primary-run', str(roots[0]), '--secondary-run', str(roots[1])]), \
                 patch.object(prep, 'REPO', self.repo), patch.object(launcher, 'new_run', side_effect=private_run), \
                 patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True), \
-                patch('pyicloud_ipd.PyiCloudService', return_value=self.service) as authenticate, \
+                patch('pyicloud_ipd.PyiCloudService', return_value=self.service, side_effect=sign_in) as authenticate, \
                 patch.object(launcher.getpass, 'getpass', return_value='fake@example.invalid'), \
                 patch.object(launcher, 'discover_zones', return_value=({**self.metadata.zones, 'shared': []}, [])), \
                 patch('builtins.input', side_effect=answers), patch.object(prep, 'serve', side_effect=self.review_page), \
@@ -132,6 +132,45 @@ class CloudPreparationTests(unittest.TestCase):
         summaries = [json.loads((path / 'summary.json').read_text()) for path in runs]
         self.account_runs = runs
         return code, summaries, authenticate, output.getvalue()
+
+    def test_sign_in_pause_stops_preparation(self):
+        def sign_in(*args, **kwargs):
+            request = Request('POST', f'https://{endpoint}?token=SECRET').prepare()
+            HTTPAdapter().send(request)
+
+        cases = (
+            (503, None, 'setup.icloud.com/setup/ws/1/accountLogin', 'iCloud account login',
+             'HTTP_SERVICE_UNAVAILABLE', b'SECRET'),
+            (429, 17, 'idmsa.apple.com/appleauth/auth/signin/init', 'sign-in initiation',
+             'HTTP_RATE_LIMIT', b'{"serverErrorCode":"SECRET"}'),
+            (200, None, 'idmsa.apple.com/appleauth/auth/signin/complete', 'sign-in completion',
+             'TRY_AGAIN_LATER', b'{"serverErrorCode":"TRY_AGAIN_LATER","reason":"SECRET"}'),
+            (200, None, 'setup.icloud.com/setup/ws/1/validate', 'session validation',
+             'RETRY_HINT', b'{"retryAfter":"SECRET"}'),
+        )
+        for status, delay, endpoint, stage, category, body in cases:
+            response = Response()
+            response.status_code = status
+            response.raw = io.BytesIO(body)
+            response.headers['Content-Type'] = 'application/json'
+            if delay is not None:
+                response.headers['Retry-After'] = str(delay)
+            with self.subTest(category=category), patch.object(HTTPAdapter, 'send', return_value=response) as send:
+                code, summaries, authenticate, output = self.invoke(('y',), sign_in=sign_in)
+                self.assertEqual(code, 1, output)
+                authenticate.assert_called_once()
+                send.assert_called_once()
+                self.assertTrue(summaries[0]['rate_limited'])
+                self.assertEqual(summaries[0]['retry_after_seconds'], delay)
+                self.assertEqual(summaries[0]['modification_requests'], 0)
+                self.assertEqual(summaries[0]['http_status'], status)
+                self.assertEqual(summaries[0]['error_category'], category)
+                self.assertEqual(summaries[0]['request_stage'], stage)
+                self.assertNotIn('SECRET', json.dumps(summaries))
+                self.assertIn(f'during {stage} (HTTP {status}, {category})', output)
+                self.assertIn('No usable retry interval' if delay is None else '17 seconds', output)
+                self.assertIn('No automatic retry', output)
+                self.assertIn('No Photos changes', output)
 
     def test_preparation_stops_at_saved_review(self):
         code, summaries, authenticate, output = self.invoke()
