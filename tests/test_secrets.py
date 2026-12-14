@@ -93,6 +93,29 @@ class SecretTests(unittest.TestCase):
         self.git("push", "origin", ":refs/tags/v-test")
         self.assertNotIn("refs/tags/v-test", self.git("ls-remote", "origin").stdout)
 
+    def test_local_snapshots_stay_unpushable(self):
+        tree = self.git("write-tree").stdout.strip()
+        self.git("update-ref", "refs/snapshots/sample", tree)
+        self.assert_refused(self.git("push", "origin", "refs/snapshots/sample", expected=None),
+                            "Only commit and annotated commit-tag pushes")
+        with patch.object(guard, "ROOT", self.root), patch.dict(os.environ, self.env, clear=True), \
+                patch.object(sys, "argv", ["check_secrets.py", "check", "--history-only"]):
+            self.assertEqual(guard.main(), 0)
+            for name, content, reason in [
+                ("settings.txt", self.credential(), "Secret scan found credentials"),
+                ("nested/.env", "private", "Private artifacts must stay outside"),
+            ]:
+                with self.subTest(name=name), contextlib.redirect_stderr(io.StringIO()) as errors:
+                    path = self.root / name
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(content)
+                    self.git("add", "--force", name)
+                    self.git("update-ref", "refs/snapshots/sample", self.git("write-tree").stdout.strip())
+                    self.git("rm", "-f", name)
+                    self.assertEqual(guard.main(), 1)
+                    self.assertIn(reason, errors.getvalue())
+                    self.assertNotIn(content.strip(), errors.getvalue())
+
     def test_removed_secret_blocks_push(self):
         credential = self.credential()
         path = self.root / "settings.txt"

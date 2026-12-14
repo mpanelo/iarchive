@@ -204,16 +204,39 @@ def scan(root, exe, mode, *args, content=None):
             raise Blocked("Gitleaks failed; secret checking is incomplete")
 
 
-def history(root, exe, tips):
+def scan_trees(root, exe, trees):
+    blobs = set()
+    for tree in trees:
+        paths = []
+        for entry in nul_paths(git(root, "ls-tree", "-r", "-z", tree)):
+            metadata, path = entry.split("\t", 1)
+            mode, kind, oid = metadata.split()
+            if kind != "blob" or mode not in ("100644", "100755") or not OID.fullmatch(oid):
+                raise Blocked("Unsupported file in local Git snapshot")
+            paths.append(path)
+            blobs.add(oid)
+        check_paths(paths)
+    # Never materialize Git-supplied paths or apply checkout filters.
+    with tempfile.TemporaryDirectory(prefix="iarchive-trees-") as temporary:
+        for oid in sorted(blobs):
+            (Path(temporary) / oid).write_bytes(git(root, "cat-file", "blob", oid))
+        scan(root, exe, "dir", temporary)
+
+
+def history(root, exe, tips, *, local=False):
     if git(root, "rev-parse", "--is-shallow-repository").strip() != b"false":
         raise Blocked("Full Git history is required; fetch with --unshallow before scanning")
     commits = set()
+    trees = set()
     for tip in tips:
         if not OID.fullmatch(tip):
             raise Blocked("Invalid pushed object ID")
         current = tip
         for _ in range(16):
             kind = git(root, "cat-file", "-t", current).strip()
+            if local and current == tip and kind == b"tree":
+                trees.add(current)
+                break
             if kind == b"commit":
                 commits.add(current)
                 break
@@ -226,6 +249,8 @@ def history(root, exe, tips):
                 raise Blocked("Invalid tag target")
         else:
             raise Blocked("Tag nesting exceeds secret inspection limit")
+    if trees:
+        scan_trees(root, exe, trees)
     if not commits:
         return
     revisions = sorted(commits)
@@ -296,7 +321,7 @@ def main():
             head = git(ROOT, "rev-parse", "--verify", "HEAD", allowed=(0, 128)).decode().strip()
             if head:
                 tips.append(head)
-        history(ROOT, exe, sorted(set(tips)))
+        history(ROOT, exe, sorted(set(tips)), local=args.command == "check")
         if args.command == "check" and not args.history_only:
             pending(ROOT, exe)
         print("Secret check passed")
