@@ -6,6 +6,10 @@ any live run.** The `probe.py` scopes below never modify Photos records or enabl
 removal. The separate [Favorite conflict helper](#favorite-conflict-experiment)
 requires its own approval for one metadata update.
 
+The probe pins the importable icloudpd 1.36.2 wheel. The Windows launcher
+uses the locked probe environment. See the [sign-in investigation](../../docs/cloud-signin-handoff.md)
+for the HTTP 503 diagnosis and the limits of offline verification.
+
 | Scope | Access |
 | --- | --- |
 | `auth` | Sign-in, verification and session trust. |

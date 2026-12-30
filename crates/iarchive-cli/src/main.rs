@@ -424,7 +424,7 @@ fn run(cli: &Cli) -> Result<bool> {
                 config
                     .as_ref()
                     .map(|c| c.icloudpd_version.as_str())
-                    .unwrap_or("1.32.3"),
+                    .unwrap_or("1.36.2"),
             );
         }
         Commands::Init { primary, secondary } => {
@@ -454,7 +454,7 @@ fn run(cli: &Cli) -> Result<bool> {
                 primary,
                 secondary,
                 free_space_margin: 0.15,
-                icloudpd_version: "1.32.3".into(),
+                icloudpd_version: "1.36.2".into(),
             };
             if let Some(existing) = config {
                 ensure!(

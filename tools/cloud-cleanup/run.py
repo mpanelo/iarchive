@@ -1,7 +1,7 @@
 """Guide disposable review preparation, saved cleanup or read-only recovery."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import getpass
 import logging
@@ -14,11 +14,12 @@ from cloud_metadata import require_provider
 from cloud_workflow import CloudCleanup, recover_run, recovery_input
 from conflict import Pacer, read_guard
 from prepare_review import ReviewDraft
-from probe import (PIN, authenticated_account, discover_zones, new_run, reuse_cookies,
+from probe import (PIN, ProbeBlocked, authenticated_account, discover_zones, new_run,
                    save_new, verify_second_factor)
 from prompts import Cancelled, confirm
 from prototype import Blocked, canonical
 from supervised import Backups, Cleanup, MAX_TARGETS
+from session_cache import CleanupService, session_cache
 
 
 def ask_path(question, value):
@@ -35,8 +36,58 @@ def ask_path(question, value):
     return Path(answer)
 
 
+class AccountMismatch(Blocked):
+    """The signed-in account differs from the saved selection."""
+
+
+def sign_in_failure(error, stage, pacer, summary):
+    from pyicloud_ipd import exceptions as provider
+    from requests.exceptions import RequestException, Timeout
+    from changes import ChangesBlocked
+    from conflict import ConflictBlocked
+
+    # Only fixed labels may reach the console or the saved summary.
+    categories = (
+        (KeyboardInterrupt, 'INTERRUPTED'),
+        (Timeout, 'TIMEOUT'),
+        ((RequestException, provider.PyiCloudConnectionErrorException,
+          provider.PyiCloudConnectionException), 'CONNECTION_ERROR'),
+        (provider.PyiCloudFailedLoginException, 'SIGN_IN_FAILED'),
+        (provider.PyiCloudFailedMFAException, 'VERIFICATION_FAILED'),
+        (provider.PyiCloudException, 'PROVIDER_ERROR'),
+        ((ChangesBlocked, ConflictBlocked, ValueError), 'RESPONSE_ERROR'),
+        (AccountMismatch, 'ACCOUNT_MISMATCH'),
+        ((ProbeBlocked, Blocked), 'ACCOUNT_CHECK_FAILED'),
+        (OSError, 'LOCAL_IO_ERROR'),
+    )
+    category = next((label for kind, label in categories if isinstance(error, kind)), 'UNEXPECTED_ERROR')
+    if pacer.request_blocked:
+        category = 'REQUEST_BLOCKED'
+    summary.update(authentication_stage=stage, request_stage=pacer.request_stage,
+                   http_status=pacer.http_status, request_blocked=pacer.request_blocked,
+                   error_category=category, apple_error_code=pacer.apple_error_code)
+    factor = {None: 'unknown', True: 'yes', False: 'no'}[summary['two_factor_requested']]
+    status = f'HTTP {pacer.http_status}' if pacer.http_status is not None else 'no HTTP response'
+    if pacer.apple_error_code is not None:
+        status += f', Apple code {pacer.apple_error_code}'
+    reason = 'Account does not match the saved selection. ' if category == 'ACCOUNT_MISMATCH' else ''
+    return Blocked(
+        f'{reason}Sign-in stopped during {stage} ({category}). '
+        f'Last request: {pacer.request_stage or "none"} ({status}). '
+        f'Two-factor verification requested: {factor}. '
+        f'Request blocked locally: {"yes" if pacer.request_blocked else "no"}.'
+    )
+
+
+def password_prompt():
+    if sys.platform == 'win32':
+        from password_dialog import ask
+        return ask('Sign in to Apple')
+    return getpass.getpass('Apple password (hidden): ')
+
+
 @contextmanager
-def account_session(draft, *, recovery=False, preparation=False, reuse_session=None):
+def account_session(draft, *, recovery=False, preparation=False):
     """Separate from read-only preflight auth: writes may occur after yield."""
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise Blocked('Use an interactive Terminal for account access and confirmation')
@@ -53,6 +104,17 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
         print('Concurrent iCloud edits cannot be prevented. No purge or automatic retry is available.')
     confirm('Sign in for read-only preparation?' if preparation else
             'Sign in for read-only recovery?' if recovery else 'Sign in for this cleanup?')
+    stack = ExitStack()
+    password = None
+
+    def password_provider():
+        nonlocal password
+        if password is None:
+            password = password_prompt()
+            if not password:
+                raise Cancelled
+        return password
+
     old_logging = logging.root.manager.disable
     service, run = None, None
     summary = {'schema': 1, 'provider_version': PIN, 'authenticated': False,
@@ -61,26 +123,43 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
                'authentication_attempted': False, 'status': 'stopped', 'modification_requests': 0,
                'started_at': datetime.now(timezone.utc).isoformat()}
     pacer = Pacer()
+    stage = 'session setup'
+    summary['two_factor_requested'] = None
     try:
         logging.disable(logging.CRITICAL)
-        from pyicloud_ipd import PyiCloudService
         repo = Path(__file__).resolve().parents[2]
         run = new_run(repo)
         print(f'Private account-session output: {run}')
-        cookies = reuse_cookies(repo, reuse_session) if reuse_session else run / 'cookies'
-        with read_guard(pacer):
-            account = getpass.getpass('Apple account email (hidden, local only): ').strip()
-            if not account:
-                raise Cancelled
+        account = input('Apple account email (visible as you type): ').strip()
+        if not account:
+            raise Cancelled
+        cached = stack.enter_context(session_cache(run.parent, account))
+        if cached.previous:
+            print('Checking the saved session with Apple.')
+        with read_guard(pacer, auth_only=True):
             summary['authentication_attempted'] = True
-            service = PyiCloudService('com', account, lambda: getpass.getpass('Apple password (local only): '),
-                                     cookie_directory=str(cookies), with_family=False, http_timeout=30)
-            if service.requires_2fa:
-                verify_second_factor(service)
+            stage = 'provider sign-in'
+            service = CleanupService('com', account, password_provider,
+                                     cookie_directory=str(cached.path), with_family=False, http_timeout=30)
+            stack.callback(service.session.close)
+            fresh = password is not None
+            password = None
+            stage = 'two-factor check'
+            summary['two_factor_requested'] = bool(service.requires_2fa)
+            if summary['two_factor_requested']:
+                stage = 'two-factor verification'
+                verify_second_factor(service, visible=sys.platform == 'win32')
+            stage = 'account validation'
             account_id = authenticated_account(service)
-            if service.requires_2sa or (not preparation and account_id != draft['scope']['account_id']):
-                raise Blocked('Account does not match the saved selection')
+            if service.requires_2sa:
+                raise Blocked('Two-step authentication incomplete')
+            if not preparation and account_id != draft['scope']['account_id']:
+                raise AccountMismatch()
+            stage = 'Photos service lookup'
             root = service._get_webservice_url('ckdatabasews')
+            expires = cached.accept(account_id, fresh=fresh)
+            summary['session_reused'] = cached.previous is not None and not fresh
+            summary['session_expires_at'] = datetime.fromtimestamp(expires, timezone.utc).isoformat()
             summary['authenticated'] = True
         binding = {'account_id': account_id} if preparation else draft['scope']
         with read_guard(pacer, service, binding) as state:
@@ -92,9 +171,9 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
     except Cancelled:
         summary['status'] = 'cancelled'
         raise
-    except Blocked:
-        raise
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as error:
+        if isinstance(error, Blocked) and (summary['authenticated'] or not summary['authentication_attempted']):
+            raise
         if pacer.pause is not None:
             pause = pacer.pause
             delay = pause.retry_after_seconds
@@ -105,16 +184,20 @@ def account_session(draft, *, recovery=False, preparation=False, reuse_session=N
                 f'(HTTP {pause.http_status}, {pause.category}). '
                 f'{timing} No automatic retry was attempted.'
             ) from None
+        if summary['authentication_attempted'] and not summary['authenticated']:
+            raise sign_in_failure(error, stage, pacer, summary) from None
         raise Blocked('Cloud operation stopped. Inspect the retained cleanup records before any further action') from None
     finally:
         try:
-            if service is not None:
-                service.session.close()
+            password = None
+            stack.close()
         finally:
             try:
                 summary['finished_at'] = datetime.now(timezone.utc).isoformat()
                 summary['rate_limited'] = pacer.pause is not None
                 if pacer.pause is not None:
+                    if not summary['authenticated']:
+                        summary.update(authentication_stage=stage, request_blocked=pacer.request_blocked)
                     summary.update(retry_after_seconds=pacer.pause.retry_after_seconds,
                                    http_status=pacer.pause.http_status,
                                    error_category=pacer.pause.category,
@@ -136,7 +219,6 @@ def main():
     parser.add_argument('--run', type=Path, help='Attempted cleanup directory for read-only recovery')
     parser.add_argument('--album', help='Exact album name for preparation or cleanup; unused for recovery')
     parser.add_argument('--iarchive', type=Path)
-    parser.add_argument('--reuse-session', help='Previously authenticated private cloud-probe run name')
     args = parser.parse_args()
     old_mask = os.umask(0o077)
     flow, connected = None, None
@@ -177,7 +259,7 @@ def main():
                     raise Cancelled from None
             if not album.strip():
                 raise Cancelled
-        with account_session(draft.data(), recovery=recovery, reuse_session=args.reuse_session) as connected:
+        with account_session(draft.data(), recovery=recovery) as connected:
             try:
                 if recovery:
                     result = recover_run(path, connected.service, connected.root, connected.zones, connected.pacer)

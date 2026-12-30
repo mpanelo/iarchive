@@ -19,7 +19,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 
-PIN = "1.32.3"
+PIN = "1.36.2"
 AUTH_REQUESTS = {
     ("POST", "idmsa.apple.com", "/appleauth/auth/signin/init"),
     ("POST", "idmsa.apple.com", "/appleauth/auth/signin/complete"),
@@ -114,6 +114,7 @@ def request_guard(discover: bool, album: bool = False, downloads: bool = False,
         except (ValueError, TypeError, KeyError, AttributeError):
             kind = None
         if not kwargs.get("verify", True) or kind is None:
+            state["request_blocked"] = True
             raise ProbeBlocked("A request outside the approved probe scope was blocked")
         if kind == "change_metadata_requests":
             # Single-use body: redirects and upstream retries cannot replay it.
@@ -253,13 +254,15 @@ def discover_zones(service, photo_root: str) -> tuple[dict, list[str]]:
     return zones, errors
 
 
-def verify_second_factor(service) -> None:
+def verify_second_factor(service, *, visible=False) -> None:
     from icloudpd import authentication
 
-    # Reuse upstream delivery/validation, but hide codes and SMS choices locally.
-    # It requests a trusted-device push and offers masked trusted phone numbers.
-    with patch.object(authentication, "prompt_string",
-                      lambda message: getpass.getpass(f"{message} (hidden, local only): ")):
+    def prompt(message):
+        if visible:
+            return input(f"{message} (visible in terminal): ")
+        return getpass.getpass(f"{message} (hidden, local only): ")
+
+    with patch.object(authentication, "prompt_string", prompt):
         authentication.request_2fa(service, logging.getLogger("iarchive-cloud-probe"))
 
 

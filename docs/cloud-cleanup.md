@@ -141,6 +141,28 @@ approves a live operation. A read-only preflight receipt cannot authorize remova
 
 ## Windows cleanup trial
 
+### Apple sign-in
+
+Confirm sign-in in the terminal and enter the same Apple Account email
+each time. When Windows opens the password dialog, copy the password from
+Bitwarden and use **Ctrl+V** or right-click **Paste** in the field. Use
+**Show password** only in private. Choose **OK**. If prompted, enter the
+six-digit code in the terminal or select a phone by letter to receive a
+text message. Your selection and code are visible as you type and can
+remain in terminal scrollback. Omit them when sharing screenshots or logs.
+
+The launcher keeps the password in memory and saves a separate session for
+each email under `.smoke/cleanup-sessions`. Keep this directory private.
+Apple checks the session on later runs and may require sign-in sooner.
+Reuse does not extend the seven days from successful sign-in. The next
+confirmed sign-in removes expired entries. Older run folders are untouched.
+
+Preparation, cleanup and recovery share this behavior. Every operation
+still requires confirmation. If sign-in fails, share only the
+[diagnostic fields](cloud-signin-handoff.md#how-to-review).
+
+### Prepare a review
+
 Run [Windows setup](windows-testing.md) and the [two-drive checks](windows-two-drive-test.md)
 first. Use an album containing exactly five disposable items. Keep both
 drives connected. Run from the checkout:
@@ -153,7 +175,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 Replace the drive letters with yours, or omit them to be prompted.
 
 1. Enter the exact disposable album name. Answer `y` to sign in and capture fresh
-   metadata. Enter credentials and any verification code in Terminal.
+   metadata.
 2. Check the item/resource counts and bytes. Answer `y` to download. The limits
    are 21 resources, 32 MiB each and 64 MiB total.
 3. The helper makes fresh copies on both drives, verifies their bytes and OS
@@ -176,8 +198,7 @@ After separately approving the live trial, run:
 
 1. Paste the saved `draft.json` path. Both physical drives must be connected.
 2. The helper freshly verifies both copies and OS drive topology before sign-in.
-3. Enter the exact iCloud album name. Answer `y` to sign in, then enter credentials
-   and any verification code in Terminal.
+3. Enter the exact iCloud album name. Answer `y` to sign in.
 4. After fresh cloud and backup checks, review the selected and kept counts.
    Answer `y` to move that selection to Recently Deleted. Enter cancels.
 

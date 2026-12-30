@@ -184,7 +184,7 @@ def prepare(args, account_session):
     print('Requests start one second apart; throttling stops without retry.')
     session = None
     try:
-        with account_session(None, preparation=True, reuse_session=args.reuse_session) as connected:
+        with account_session(None, preparation=True) as connected:
             baseline = capture_baseline(connected, repo, album)
             resources = [item for asset in baseline.data()['assets'] for item in asset['resources']]
             print(f"Captured: {ITEM_COUNT} items, {len(resources)} resources, {sum(item['size'] for item in resources):,} bytes.")

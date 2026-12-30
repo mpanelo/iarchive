@@ -116,12 +116,13 @@ class CloudPreparationTests(unittest.TestCase):
             return path
         self.real_command = prep.evidence.command_report
         command = self.modeled_commands if model_drives else self.real_command
+        answers = (*answers[:1], 'fake@example.invalid', *answers[1:])
         with patch.object(sys, 'argv', ['run.py', '--prepare', '--album', album.NAME, '--iarchive', str(self.exe),
                                        '--primary-run', str(roots[0]), '--secondary-run', str(roots[1])]), \
                 patch.object(prep, 'REPO', self.repo), patch.object(launcher, 'new_run', side_effect=private_run), \
                 patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True), \
-                patch('pyicloud_ipd.PyiCloudService', return_value=self.service, side_effect=sign_in) as authenticate, \
-                patch.object(launcher.getpass, 'getpass', return_value='fake@example.invalid'), \
+                patch.object(launcher, 'CleanupService', return_value=self.service, side_effect=sign_in) as authenticate, \
+                patch.object(launcher, 'password_prompt', return_value='SECRET_PASSWORD'), \
                 patch.object(launcher, 'discover_zones', return_value=({**self.metadata.zones, 'shared': []}, [])), \
                 patch('builtins.input', side_effect=answers), patch.object(prep, 'serve', side_effect=self.review_page), \
                 patch.object(prep.webbrowser, 'open'), patch.object(prep.evidence, 'command_report', side_effect=command), \
@@ -132,6 +133,27 @@ class CloudPreparationTests(unittest.TestCase):
         summaries = [json.loads((path / 'summary.json').read_text()) for path in runs]
         self.account_runs = runs
         return code, summaries, authenticate, output.getvalue()
+
+    def test_sign_in_failure_reports_transport(self):
+        def sign_in(*args, **kwargs):
+            HTTPAdapter().send(Request('POST', url).prepare())
+            raise RuntimeError('SECRET')
+
+        for blocked in (False, True):
+            url = 'https://idmsa.apple.com/appleauth/auth/signin/complete?token=SECRET'
+            if blocked:
+                url = 'https://example.invalid/SECRET'
+            response = Response()
+            response.status_code = 401
+            with self.subTest(blocked=blocked), patch.object(HTTPAdapter, 'send', return_value=response) as send:
+                code, summaries, _, output = self.invoke(('y',), sign_in=sign_in)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(send.call_count, int(not blocked))
+                self.assertEqual(summaries[0]['request_blocked'], blocked)
+                self.assertEqual(summaries[0]['http_status'], None if blocked else 401)
+                self.assertFalse(summaries[0]['rate_limited'])
+                self.assertIn('REQUEST_BLOCKED' if blocked else 'sign-in completion (HTTP 401)', output)
+                self.assertNotIn('SECRET', json.dumps(summaries))
 
     def test_sign_in_obeys_retry_signals(self):
         def sign_in(*args, **kwargs):

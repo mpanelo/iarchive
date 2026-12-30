@@ -1,6 +1,6 @@
 """Exercise the isolated Favorite experiment with a fake Photos wire, never Apple."""
 
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import copy
 import hashlib
 import io
@@ -21,7 +21,7 @@ from requests.adapters import HTTPAdapter
 import conflict
 from album import safe_record
 from changes import ChangesBlocked, ChangesThrottled
-from probe import PIN, save_new
+from probe import PIN, ProbeBlocked, save_new
 import test_album as fixtures
 
 
@@ -492,6 +492,35 @@ class ConflictTests(unittest.TestCase):
             clock[0] += 2
             pacer.wait()
         self.assertEqual(sleeps, [0.75])
+
+    def test_auth_only_blocks_library_discovery(self):
+        with patch.object(HTTPAdapter, "send") as send, \
+                conflict.read_guard(conflict.Pacer(), auth_only=True) as state:
+            state["photo_root"] = ROOT
+            request = SimpleNamespace(method="POST", url=ROOT + "/database/1/com.apple.photos.cloud/production/private/zones/list")
+            with self.assertRaisesRegex(ProbeBlocked, "outside the approved probe scope"):
+                HTTPAdapter().send(request)
+            send.assert_not_called()
+
+    def test_guard_preserves_sign_in_response(self):
+        url = "https://idmsa.apple.com/appleauth/auth/signin/complete"
+        body = {"serviceErrors": [{"code": "-20101", "message": "synthetic"}]}
+        pacer = conflict.Pacer()
+        requests = []
+        def send(adapter, request, **kwargs):
+            requests.append((request.method, request.url, request.body, dict(request.headers)))
+            return self.response(request, body, 401)
+        for guard in (nullcontext(), conflict.read_guard(pacer, auth_only=True)):
+            service = SimpleNamespace(password_filter=None, http_timeout=30, session_data={},
+                                      session_path=self.repo / "session.json", cookiejar_path=self.repo / "cookies")
+            with PyiCloudSession(service) as session, patch.object(HTTPAdapter, "send", send), guard:
+                session.cookies.save = Mock()
+                response = session.post(url, data="{}")
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json(), body)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual(pacer.apple_error_code, -20101)
 
     def test_read_redirect_is_not_followed(self):
         service = SimpleNamespace(password_filter=None, http_timeout=30)

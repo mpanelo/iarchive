@@ -1,29 +1,22 @@
 # Windows preparation sign-in investigation
 
-## What happened
+## Findings
 
-Two Windows runs of `cloud-cleanup.ps1 -Prepare` stopped during sign-in
-on December 13, 2026. Neither reached download confirmation. Preparation
-cannot modify Photos.
+Windows preparation initially stopped before sign-in completed. The first
+two runs recorded a pause without a status or retry interval. A synthetic
+HTTP 200 response with a null retry hint reproduced a false pause. The
+guard now ignores null hints and still stops on HTTP 429 or 503.
 
-The first run used provider 1.32.3. Its summary recorded
-`authentication_attempted=true`, `authenticated=false`, `rate_limited=true`,
-`retry_after_seconds=null` and `modification_requests=0`. The second run
-reported the same pause condition during sign-in with no usable delay.
-The PowerShell exit code of 1 came from the Python launcher.
+A later run returned HTTP 503 during sign-in initiation. The pinned
+[icloudpd 1.36.2 release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases/tag/v1.36.2)
+adds the missing `X-Apple-Frame-Id` header. A subsequent run reached
+sign-in completion and returned HTTP 401 with Apple code -20101.
 
-Neither run recorded the HTTP status or the specific sign-in request.
-The evidence cannot establish whether Apple limited requests, returned a
-service error or supplied a retry hint. It also cannot establish whether
-the credentials were accepted. There is no known retry interval.
-
-## Reproduced script bug
-
-A synthetic HTTP 200 response with `{"success":true,"retryAfter":null}` was
-incorrectly classified as a pause. The guard now ignores null retry hints.
-HTTP 429/503, recognized pause codes, `Retry-After` headers and non-null
-retry hints still stop the run without retrying. The original responses
-were not recorded, so this does not prove what caused the Windows failures.
+Browser sign-in succeeded. A local password comparison failed after
+terminal paste. After switching to a native Windows dialog, the user
+confirmed both a match and successful sign-in. The exact cause of the
+earlier mismatch remains unknown. See [Windows sign-in](cloud-cleanup.md#apple-sign-in)
+for the current session policy.
 
 ## How to review
 
@@ -33,16 +26,26 @@ and follow the response through [read_guard](../tools/cloud-probe/conflict.py),
 [account_session](../tools/cloud-cleanup/run.py). The guard checks responses
 before the provider handles them. A first run can stop on a single response.
 
-For a future separately approved preparation run, compare the console
-message with these fields in the private session summary.
+Check these fields in the private session summary.
 
-- `request_stage` identifies the request using a fixed label.
+- `session_reused` and `session_expires_at` report reuse and the fixed
+  UTC deadline after successful authentication.
+- `authentication_stage` identifies the sign-in step that stopped.
+- `two_factor_requested` records whether the provider required verification.
+  A null value means the check did not complete. It cannot establish
+  whether a notification reached a device.
+- `request_stage` identifies the last request using a fixed label.
+  A successful HTTP status can precede a later local failure.
+- `request_blocked` flags a local scope, TLS or redirect refusal.
+- `apple_error_code` reports a negative numeric service code when the
+  failed sign-in response contains a recognized field. It can be null
+  or absent. Raw messages and verification codes are excluded.
 - `http_status` distinguishes 429 (rate limit) from 503 (service unavailable).
-- `error_category` prefers a recognized Apple pause code. Otherwise it
+- `error_category` identifies the failure using a fixed label. For pauses
+  it prefers a recognized Apple pause code. Otherwise it
   reports the HTTP category or `RETRY_HINT`. Even HTTP 200 can carry a
   pause code or retry hint.
 - `retry_after_seconds` is null when the guard found no usable delay.
 
-Keep account records local. Share only the diagnostic fields. Use synthetic
-responses for development and leave automatic retries disabled. See the
-[cleanup workflow](cloud-cleanup.md) for the limits of preparation.
+Keep account records local. Share only the diagnostic fields. Use
+synthetic responses for development and leave automatic retries disabled.

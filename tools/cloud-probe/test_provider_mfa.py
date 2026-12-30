@@ -41,19 +41,22 @@ class MfaTests(unittest.TestCase):
 
         self.service = FakeService()
 
-    def test_push_is_requested_before_code_entry(self):
-        output = io.StringIO()
-        with patch("probe.getpass.getpass", return_value="123456"), redirect_stdout(output):
-            verify_second_factor(self.service)
-        self.assertEqual(self.calls, ["phones", "push", ("validate_push", "123456")])
-        self.assertNotIn("123456", output.getvalue())
-
-    def test_sms_delivery_precedes_validation(self):
-        output = io.StringIO()
-        with patch("probe.getpass.getpass", side_effect=["a", "654321"]), redirect_stdout(output):
-            verify_second_factor(self.service)
-        self.assertEqual(self.calls, ["phones", "push", ("sms", 7), ("validate_sms", 7, "654321")])
-        self.assertNotIn("654321", output.getvalue())
+    def test_visible_verification_uses_terminal_input(self):
+        for answers, expected in [
+            (["012345"], [("validate_push", "012345")]),
+            (["a", "654321"], [("sms", 7), ("validate_sms", 7, "654321")]),
+        ]:
+            self.calls.clear()
+            output = io.StringIO()
+            with self.subTest(answers=answers), redirect_stdout(output), \
+                    patch("builtins.input", side_effect=answers) as prompt, \
+                    patch("probe.getpass.getpass", side_effect=AssertionError("Unexpected hidden prompt")):
+                verify_second_factor(self.service, visible=True)
+                self.assertEqual(self.calls, ["phones", "push", *expected])
+                self.assertEqual(prompt.call_count, len(answers))
+                for call in prompt.call_args_list:
+                    self.assertIn("visible in terminal", call.args[0])
+                self.assertNotIn(answers[-1], output.getvalue())
 
     def test_failed_push_still_offers_sms(self):
         output = io.StringIO()

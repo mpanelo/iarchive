@@ -3,7 +3,7 @@ name = "iarchive-cloud-probe"
 version = "0.1.0"
 description = "Explicitly scoped, read-only cloud feasibility research"
 requires-python = ">=3.12,<3.14"
-dependencies = ["icloudpd==1.32.3"]
+dependencies = ["icloudpd==1.36.2"]
 
 [tool.uv]
 package = false
@@ -11,4 +11,4 @@ package = false
 # The platform wheels bundle executables rather than importable provider code.
 # Select the official pure-Python release so the request guard can wrap transport.
 [tool.uv.sources]
-icloudpd = { url = "https://files.pythonhosted.org/packages/b9/73/20544e68569fce262d596ebe42730aac235b8e69a36edefebdf8cfa85508/icloudpd-1.32.3-py3-none-any.whl" }
+icloudpd = { url = "https://files.pythonhosted.org/packages/4e/9b/6891ec76523a5fa155de80fdb09921c68475f579301b28c72eda4b3a775b/icloudpd-1.36.2-py3-none-any.whl" }

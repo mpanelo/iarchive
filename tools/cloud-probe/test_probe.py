@@ -27,6 +27,27 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(allowed_request(method, f"https://{host}{path}", False, None))
 
+    def test_guarded_sign_in_sends_frame_id(self):
+        import io
+        from pyicloud_ipd import PyiCloudService
+        from requests import Response
+        from requests.adapters import HTTPAdapter
+        from changes import ChangesThrottled
+        from conflict import Pacer, read_guard
+
+        response = Response()
+        response.status_code = 503
+        response.raw = io.BytesIO(b"")
+        with tempfile.TemporaryDirectory() as cookies, \
+                patch.object(HTTPAdapter, "send", return_value=response) as send, \
+                read_guard(Pacer()), self.assertRaises(ChangesThrottled):
+            PyiCloudService("com", "fixture@example.invalid", lambda: "fixture",
+                            cookie_directory=cookies, with_family=False)
+        send.assert_called_once()
+        request = send.call_args.args[1]
+        self.assertEqual(request.url, "https://idmsa.apple.com/appleauth/auth/signin/init")
+        self.assertTrue(request.headers.get("X-Apple-Frame-Id"))
+
     def test_zones_require_discovery_authorization(self):
         url = PRIVATE + "/zones/list"
         self.assertFalse(allowed_request("POST", url, False, ROOT))

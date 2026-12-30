@@ -122,10 +122,29 @@ def load_experiment(repo, evidence_path, baseline_name):
             "baseline_sha256": baseline_hash}, baseline
 
 
+def apple_error_code(value):
+    """Accept only negative numeric service codes, never messages or verification codes."""
+    if not isinstance(value, dict):
+        return None
+    codes = [value.get("errorCode"), value.get("serverErrorCode")]
+    for key in ("serviceErrors", "service_errors"):
+        errors = value.get(key)
+        if isinstance(errors, list):
+            codes.extend(item.get("code") for item in errors if isinstance(item, dict))
+    for code in codes:
+        if type(code) in (int, str) and re.fullmatch(r"-[1-9][0-9]{3,5}", str(code)):
+            return int(code)
+    return None
+
+
 class Pacer:
     def __init__(self):
         self.last_start = None
         self.pause = None
+        self.request_stage = None
+        self.http_status = None
+        self.apple_error_code = None
+        self.request_blocked = False
 
     def wait(self):
         if self.pause is not None:
@@ -137,7 +156,7 @@ class Pacer:
 
 
 @contextmanager
-def read_guard(pacer, service=None, binding=None):
+def read_guard(pacer, service=None, binding=None, *, auth_only=False):
     """Keep existing auth/album permissions intact, adding request pacing."""
     from requests.adapters import HTTPAdapter
     original = HTTPAdapter.send
@@ -146,21 +165,28 @@ def read_guard(pacer, service=None, binding=None):
         pacer.wait()
         if service is not None and authenticated_account(service) != binding["account_id"]:
             raise ConflictBlocked("Authenticated account changed")
+        pacer.request_stage = AUTH_STAGES.get(urlsplit(request.url).path, "cloud access")
+        pacer.http_status = None
+        pacer.apple_error_code = None
         response = original(adapter, request, **kwargs)
+        pacer.http_status = response.status_code
         try:
             if 300 <= response.status_code < 400:
+                pacer.request_blocked = True
                 raise ConflictBlocked("Redirect refused")
             content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
             if ("/database/1/com.apple.photos.cloud/" in request.url
                     or (content_type in ("application/json", "text/json") and response.status_code != 204)):
-                _, raw, _ = bounded_response(response)
+                _, raw, value = bounded_response(response)
+                if response.status_code >= 400 and pacer.request_stage != "cloud access":
+                    pacer.apple_error_code = apple_error_code(value)
                 # Upstream expects to parse this same response after send returns.
                 response._content, response._content_consumed = raw, True
             else:
                 check_throttle(response.status_code, response.headers, None)
             return response
         except ChangesThrottled as error:
-            error.stage = AUTH_STAGES.get(urlsplit(request.url).path, error.stage)
+            error.stage = pacer.request_stage
             pacer.pause = error
             response.close()
             raise
@@ -168,8 +194,15 @@ def read_guard(pacer, service=None, binding=None):
             response.close()
             raise
 
-    with patch.object(HTTPAdapter, "send", paced), request_guard(True, album=True) as state:
-        yield state
+    with patch.object(HTTPAdapter, "send", paced), request_guard(not auth_only, album=not auth_only) as state:
+        try:
+            yield state
+        finally:
+            if state.get("request_blocked"):
+                pacer.request_blocked = True
+                pacer.request_stage = "request refused before sending"
+                pacer.http_status = None
+                pacer.apple_error_code = None
 
 
 def bounded_response(response):
