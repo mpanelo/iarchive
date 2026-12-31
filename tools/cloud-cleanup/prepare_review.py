@@ -360,15 +360,42 @@ class ReviewDraft:
                 self.phase = 'closed'
 
 
+class ReviewSearchError(Exception):
+    """No usable result from an incomplete search."""
+
+
+def marker_present(folder, name):
+    try:
+        (folder / name).lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def access_hint():
+    print('Use the Windows account that prepared the review. If preparation ran as '
+          'Administrator, reopen from the same elevated account. Keep folder permissions private.',
+          file=sys.stderr)
+
+
 def available_drafts(root):
     """Enumerate only preparation output directories, checking each before descent."""
+    issues = []
+
+    def record(error, path):
+        reason = 'Access denied' if isinstance(error, PermissionError) else (
+            'Unsafe link or reparse point' if isinstance(error, Blocked) else 'Cannot inspect')
+        issues.append((reason, getattr(error, 'filename', None) or path))
+
     def children(parent, pattern):
         try:
             for child in safe_path(parent).iterdir():
                 if re.fullmatch(pattern, child.name):
                     yield child
-        except (Blocked, OSError):
+        except FileNotFoundError:
             return
+        except (Blocked, OSError) as error:
+            record(error, parent)
 
     found = []
     for run in children(root, r'cloud-probe-[\w-]+'):
@@ -377,10 +404,20 @@ def available_drafts(root):
                 try:
                     safe_path(folder / 'complete.json')
                     path = safe_path(folder / 'draft.json')
-                    if not any(os.path.lexists(folder / name) for name in ('superseded.json', 'cleanup-started.json')):
+                    if not any(marker_present(folder, name) for name in ('superseded.json', 'cleanup-started.json')):
                         found.append((path.stat().st_mtime, path))
-                except (Blocked, OSError):
+                except FileNotFoundError:
                     continue
+                except (Blocked, OSError) as error:
+                    record(error, folder)
+    if issues:
+        print('Review search incomplete. Some locations could not be checked.', file=sys.stderr)
+        for reason, path in issues:
+            print(f'{reason}: {path}', file=sys.stderr)
+        if any(reason == 'Access denied' for reason, _ in issues):
+            access_hint()
+        if not found:
+            raise ReviewSearchError
     return sorted(found, reverse=True)
 
 
@@ -422,7 +459,7 @@ def main():
                 raise Blocked('Use --resume alone; saved evidence cannot be overridden')
             print('Checking the saved draft and both media copies...', flush=True)
             session = ReviewDraft.reopen(args.resume)
-            if any(os.path.lexists(Path(p) / 'cleanup-started.json') for p in session.current.data()['outputs']):
+            if any(marker_present(Path(p), 'cleanup-started.json') for p in session.current.data()['outputs']):
                 print('A cleanup attempt is recorded. Use recovery to inspect it.', file=sys.stderr)
                 return 1
         else:
@@ -450,6 +487,12 @@ def main():
         elif session.phase == 'reviewing':
             print('No current draft. Unsaved edits retired the previous draft.')
         return int(session.phase == 'stopped')
+    except ReviewSearchError:
+        return 1
+    except PermissionError as error:
+        print(f'Access denied: {error.filename or "review evidence"}', file=sys.stderr)
+        access_hint()
+        return 1
     except ERRORS:
         if args.reopen:
             print('Cannot verify this review. Check that both original drives are connected '

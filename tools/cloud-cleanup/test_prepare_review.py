@@ -311,6 +311,33 @@ class EvidenceReviewTests(ReviewFixture):
         self.assertEqual(session.state()['phase'], 'stopped')
         self.assertIsNone(session.state()['draft_digest'])
 
+    def test_denied_search_fails_visibly(self):
+        root = self.root / 'checkout'
+        denied = root / 'cloud-probe-test' / 'state'
+        denied.mkdir(parents=True)
+        check = prepare_review.safe_path
+        def restricted(path):
+            if path == denied / 'replica':
+                raise PermissionError(13, 'denied', str(denied))
+            return check(path)
+
+        choose = prepare_review.choose_draft
+        with patch.object(sys, 'argv', ['prepare_review.py', '--reopen']), \
+                patch.object(prepare_review, 'choose_draft', side_effect=lambda _: choose(root)), \
+                patch.object(prepare_review, 'safe_path', side_effect=restricted), \
+                patch('sys.stderr', new_callable=io.StringIO) as error, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(prepare_review.main(), 1)
+            self.assertIn(f'Access denied: {denied}', error.getvalue())
+            self.assertIn('Administrator', error.getvalue())
+            self.assertNotIn('No completed', output.getvalue())
+
+    def test_missing_state_is_normal(self):
+        (self.root / 'cloud-probe-unfinished').mkdir()
+        with patch('sys.stderr', new_callable=io.StringIO) as error, redirect_stdout(io.StringIO()) as output:
+            self.assertIsNone(prepare_review.choose_draft(self.root))
+            self.assertIn('No completed', output.getvalue())
+            self.assertEqual(error.getvalue(), '')
+
     def test_picker_skips_retired_reviews(self):
         folder = self.root / 'cloud-probe-test/state/replica' / ('disposable-' + 'a'*32 + '-run-2-local') / 'reviews'
         for n, marker in enumerate(('', 'superseded.json', 'cleanup-started.json')):
@@ -322,6 +349,21 @@ class EvidenceReviewTests(ReviewFixture):
                 (review / marker).touch()
         with patch('builtins.input', side_effect=['9', '1']), redirect_stdout(io.StringIO()):
             self.assertEqual(prepare_review.choose_draft(self.root), folder / ('0'*32) / 'draft.json')
+        denied = folder / ('3'*32)
+        denied.mkdir()
+        (denied / 'complete.json').touch()
+        (denied / 'draft.json').touch()
+        check = prepare_review.marker_present
+        def restricted(path, name):
+            if path == denied:
+                raise PermissionError(13, 'denied', str(path / name))
+            return check(path, name)
+        with patch.object(prepare_review, 'marker_present', side_effect=restricted), \
+                patch('sys.stderr', new_callable=io.StringIO) as error:
+            results = prepare_review.available_drafts(self.root)
+            self.assertEqual([path for _, path in results], [folder / ('0'*32) / 'draft.json'])
+            self.assertIn('Review search incomplete', error.getvalue())
+            self.assertIn(str(denied), error.getvalue())
 
     def test_loopback_saves_without_cloud_actions(self):
         session = self.session()
