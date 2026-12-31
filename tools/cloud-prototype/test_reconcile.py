@@ -43,6 +43,31 @@ class Response:
         pass
 
 
+class VerificationDiagnosticTests(unittest.TestCase):
+    def test_failures_hide_private_details(self):
+        for code, raw, reason in (
+            (1, b'{"error":"SECRET: Access is denied. (os error 5)"}', 'Access denied or read-only storage'),
+            (2, b'{"operation":"verify","issues":["Drive identity changed: Primary disk numbers changed, SECRET, Secondary directory path changed"]}',
+             'Primary disk numbers changed. Secondary directory path changed'),
+            (2, b'{"operation":"verify","issues":["Drive identity changed: Secondary disk numbers now unavailable"]}',
+             'Secondary disk numbers now unavailable'),
+            (2, b'{"operation":"verify","issues":["source or bound secondary root/volume changed; no media was read"]}',
+             'Drive or folder identity changed or unavailable'),
+            (2, b'{"operation":"verify","issues":["Artifact publication failed: SECRET"],"file_errors":1}',
+             'Verification records could not be published. File read errors: 1'),
+            (1, b'SECRET invalid JSON', 'Unclassified verifier failure'),
+            (2, b'{"operation":"verify","issues":["SECRET"],"missing_files":"SECRET"}', 'Unclassified verifier failure'),
+        ):
+            def fail(command, *, stdout, stderr, check):
+                (stderr if code == 1 else stdout).write(raw)
+                return subprocess.CompletedProcess(command, code)
+            with self.subTest(code=code, reason=reason), patch.object(subprocess, 'run', side_effect=fail):
+                with self.assertRaises(Blocked) as caught:
+                    reconciliation.command_report(['synthetic'], 'Deep verification')
+                self.assertEqual(str(caught.exception),
+                                 f'Deep verification failed (exit {code}). {reason}. No saved manifest fallback.')
+
+
 class ReconcileTests(unittest.TestCase):
     def setUp(self):
         network = patch.object(socket, "socket", side_effect=AssertionError("Network forbidden"))
@@ -220,7 +245,7 @@ class ReconcileTests(unittest.TestCase):
                 manifest = Path(bundle) / 'manifest.jsonl'
                 self.assertEqual(result['input_sha256']['replica_manifest'], hashlib.sha256(manifest.read_bytes()).hexdigest())
         self.assertEqual(media, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in media})
-        with self.assertRaisesRegex(Blocked, 'Deep verification failed'):
+        with self.assertRaisesRegex(Blocked, 'Independent physical drives not verified'):
             reconciliation.fresh_replica(self.fresh_args(acknowledge=False), self.replica)
 
     def test_fresh_check_rejects_local_drift(self):
@@ -245,7 +270,11 @@ class ReconcileTests(unittest.TestCase):
                             target = root / source.name
                             target.write_bytes(source.read_bytes())
                             os.utime(target, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns))
-                    with self.subTest(side=side, case=case), self.assertRaisesRegex(Blocked, 'Deep verification failed'):
+                    label = 'Primary' if side == 'copy-a' else 'Secondary'
+                    reason = (f'{label} folder identifier changed' if case == 'identity' else
+                              'Recorded archive' if side == 'copy-a' else
+                              {'bytes': 'Content mismatches', 'missing': 'Missing files', 'extra': 'Extra files'}[case])
+                    with self.subTest(side=side, case=case), self.assertRaisesRegex(Blocked, reason):
                         reconciliation.fresh_replica(self.fresh_args(), self.replica)
                     if case == 'bytes':
                         self.assertEqual(path.read_bytes(), b'x' * len(content), 'Verification must not repair media')
@@ -323,6 +352,20 @@ class ReconcileTests(unittest.TestCase):
         self.assertIn('observation_metadata_unstable', {f['code'] for f in result['findings']})
         self.assertFalse(result['verification']['attempted'])
         self.assertEqual(result['limits'], LIMITS)
+
+    def test_only_independent_renumbering_matches(self):
+        saved = {'source_identity': {'volume_id': 'a', 'root_id': 'first', 'physical_disks': [1]},
+                 'secondary_identity': {'volume_id': 'b', 'root_id': 'second', 'physical_disks': [2]}}
+        fresh = copy.deepcopy(saved)
+        fresh['source_identity']['physical_disks'] = [2]
+        fresh['secondary_identity']['physical_disks'] = [1]
+        self.assertTrue(reconciliation.matches_saved_roots(saved, fresh))
+        for field, value in [('physical_disks', [2]), ('physical_disks', None), ('physical_disks', []),
+                             ('volume_id', 'another'), ('root_id', 'replacement')]:
+            changed = copy.deepcopy(fresh)
+            changed['secondary_identity'][field] = value
+            with self.subTest(field=field, value=value):
+                self.assertFalse(reconciliation.matches_saved_roots(saved, changed))
 
     def test_topology_needs_distinct_physical_disks(self):
         first = {'volume_id': 'volume-a', 'root_id': 'root-a', 'physical_disks': [1]}

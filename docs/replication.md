@@ -41,6 +41,15 @@ or spanned storage remains **NOT VERIFIED**. An unavailable stable root/volume
 identity blocks the operation even with the flag. Driver topology is not a
 guarantee against inaccurate or virtualized hardware.
 
+Windows disk numbers can change between sessions. For an ordinary deep
+verification of a frozen replica, renumbering is accepted when both the
+recorded and current disk sets establish independence. The original paths,
+volume and folder identities, and frozen file facts must still match.
+Verification rehashes both copies and checks that the current disk numbers
+stay stable during the run. Fresh reports record the current numbers while
+the original SQLite binding stays unchanged. Copy and quarantine checks
+still require exact identities.
+
 Use [Windows two-drive tests](windows-two-drive-test.md) to check synthetic copies
 across physical drives. Physical USB disconnect/reconnect remains untested.
 

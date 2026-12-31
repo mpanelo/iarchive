@@ -266,7 +266,7 @@ fn preview_rechecks_entire_backup() {
         (
             "rebound",
             "verified_files",
-            "bound secondary root/volume changed",
+            "Secondary folder identifier changed",
         ),
     ] {
         let fixture = Fixture::new();

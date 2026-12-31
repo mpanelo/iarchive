@@ -370,11 +370,83 @@ def independent(first, second):
             and set(first['physical_disks']).isdisjoint(second['physical_disks']))
 
 
+def matches_saved_roots(saved, current):
+    """Allow disk renumbering only between independent snapshots."""
+    keys = ('source_identity', 'secondary_identity')
+    before = [object_value(saved.get(key)) for key in keys]
+    after = [object_value(current.get(key)) for key in keys]
+    if before == after:
+        return True
+    for old, new in zip(before, after, strict=True):
+        if any(not old.get(field) for field in ('volume_id', 'root_id')):
+            return False
+        if {**old, 'physical_disks': None} != {**new, 'physical_disks': None}:
+            return False
+    return independent(*before) and independent(*after)
+
+
+def verification_failure(stream, code):
+    """Translate verifier JSON to fixed labels. Never echo paths or raw errors."""
+    stream.seek(0)
+    raw = stream.read(MAX_INPUT_BYTES + 1)
+    unknown = "Unclassified verifier failure"
+    if len(raw) > MAX_INPUT_BYTES:
+        return unknown
+    try:
+        report = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (Blocked, ValueError, RecursionError):
+        return unknown
+    if not isinstance(report, dict):
+        return unknown
+    if code == 2 and report.get('operation') == 'verify':
+        issues = report.get('issues')
+    elif code == 1:
+        issues = [report.get('error')]
+    else:
+        return unknown
+    if not isinstance(issues, list) or not all(isinstance(issue, str) for issue in issues):
+        return unknown
+    findings = []
+    allowed = {f'{side} {field}' for side in ('Primary', 'Secondary') for field in (
+        'volume identifier changed', 'folder identifier changed', 'disk numbers changed',
+        'disk numbers now unavailable', 'disk numbers previously unavailable')}
+    allowed.add('Secondary directory path changed')
+    for issue in issues:
+        if issue.startswith('Drive identity changed: '):
+            for detail in issue.removeprefix('Drive identity changed: ').split(', '):
+                if detail in allowed and detail not in findings:
+                    findings.append(detail)
+    issues = [issue.lower() for issue in issues]
+    for patterns, label in (
+        (('access is denied', 'permission denied', '(os error 5)', 'readonly database'), 'Access denied or read-only storage'),
+        (('root/volume changed', 'root/volume identity changed', 'root is unavailable or linked'), 'Drive or folder identity changed or unavailable'),
+        (('physical drive independence is not verified', 'independent physical backups are not verified'), 'Independent physical drives not verified'),
+        (('frozen archive or bound secondary changed', 'source inventory changed'), 'Recorded archive or backup binding changed'),
+        (('insufficient free space', 'disk full', '(os error 112)'), 'Insufficient free space'),
+        (('artifact publication failed', 'artifact copy digest mismatch'), 'Verification records could not be published'),
+        (('artifact directories must reside', 'artifacts must stay'), 'Verification folders on unexpected volumes'),
+        (('database is locked', 'database is busy'), 'Local state database busy'),
+    ):
+        if any(pattern in issue for issue in issues for pattern in patterns):
+            findings.append(label)
+    if code == 2:
+        for field, label in (('missing_files', 'Missing files'), ('extra_files', 'Extra files'),
+                             ('hash_mismatches', 'Content mismatches'), ('file_errors', 'File read errors')):
+            count = report.get(field)
+            if type(count) is int and 0 < count <= 2**64 - 1:
+                findings.append(f'{label}: {count}')
+    return '. '.join(findings) or unknown
+
+
 def command_report(command, action):
     # Spool output so even a failing large inventory cannot exhaust memory.
-    with tempfile.TemporaryFile() as output:
-        completed = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, check=False)
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        completed = subprocess.run(command, stdout=output, stderr=errors, check=False)
         if completed.returncode != 0:
+            if action == 'Deep verification':
+                code = completed.returncode
+                reason = verification_failure(output if code == 2 else errors, code)
+                raise Blocked(f"Deep verification failed (exit {code}). {reason}. No saved manifest fallback.")
             raise Blocked(f"{action} failed; no saved manifest fallback")
         output.seek(0)
         raw = output.read(MAX_INPUT_BYTES + 1)
@@ -397,9 +469,10 @@ def fresh_replica(args, previous):
     preview, _ = command_report([str(executable), '--json', '--dry-run', '--state-dir', str(state),
                                  'status', '--cycle', header['archive_id']], 'State preview')
     if (preview.get('dry_run') is not True or preview.get('will_write_media') is not False
-            or preview.get('cycle') != header['archive_id']
-            or not os.path.samefile(safe_path(Path(identity(preview.get('source')))), roots[0])):
+            or preview.get('cycle') != header['archive_id']):
         raise Blocked("State source scope does not match the supplied replica")
+    if not os.path.samefile(safe_path(Path(identity(preview.get('source')))), roots[0]):
+        raise Blocked("State source scope mismatch. Primary directory path points to a different folder.")
     parents = [safe_path(state / 'replica'), first, second]
     existing = []
     for parent in parents:
@@ -420,7 +493,7 @@ def fresh_replica(args, previous):
         raise Blocked("A new verification run is required")
     if (type(report.get('schema_version')) is not int or report['schema_version'] != 1
             or report.get('operation') != 'verify' or report.get('cycle') != header['archive_id']
-            or any(report.get(key) != header[key] for key in ('source_identity', 'secondary_identity'))
+            or not matches_saved_roots(header, report)
             or any(not os.path.samefile(safe_path(Path(identity(report.get(key)))), root)
                    for key, root in zip(('source_root', 'secondary_root'), roots, strict=True))):
         raise Blocked("Deep verification scope does not match the supplied replica")

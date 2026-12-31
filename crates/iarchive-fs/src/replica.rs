@@ -193,11 +193,12 @@ pub fn verify_relocated(source: &Path, binding: &Binding, relocations: &[Relocat
             "source and secondary roots overlap"
         );
         let check_identity = || -> Result<()> {
-            ensure!(
-                volume::identity(&source)? == binding.source
-                    && volume::identity(&secondary)? == binding.secondary,
-                "source or bound secondary root/volume changed or disconnected"
-            );
+            check_identities(
+                binding,
+                &volume::identity(&source)?,
+                &volume::identity(&secondary)?,
+                &secondary,
+            )?;
             for location in relocations {
                 let root = volume::checked_directory(&location.root)?;
                 ensure!(
@@ -338,12 +339,78 @@ pub fn capacity(required: u64, reserve: u64, available: u64, margin: f64) -> Res
     Ok(())
 }
 
-fn check_binding(options: &Options<'_>, binding: &Binding) -> Result<()> {
+fn check_identities(
+    binding: &Binding,
+    source: &VolumeIdentity,
+    secondary: &VolumeIdentity,
+    secondary_path: &Path,
+) -> Result<()> {
+    let mut changes = Vec::new();
+    for (side, saved, current) in [
+        ("Primary", &binding.source, source),
+        ("Secondary", &binding.secondary, secondary),
+    ] {
+        if saved.volume_id != current.volume_id {
+            changes.push(format!("{side} volume identifier changed"));
+        }
+        if saved.root_id != current.root_id {
+            changes.push(format!("{side} folder identifier changed"));
+        }
+        if saved.physical_disks != current.physical_disks {
+            let reason = match (&saved.physical_disks, &current.physical_disks) {
+                (_, None) => "disk numbers now unavailable",
+                (None, _) => "disk numbers previously unavailable",
+                _ => "disk numbers changed",
+            };
+            changes.push(format!("{side} {reason}"));
+        }
+    }
+    if binding.secondary_root != secondary_path {
+        changes.push("Secondary directory path changed".to_owned());
+    }
     ensure!(
-        volume::identity(options.source)? == binding.source
-            && volume::identity(options.secondary)? == binding.secondary,
-        "source or secondary root/volume identity changed or disconnected"
+        binding.source == *source
+            && binding.secondary == *secondary
+            && binding.secondary_root == secondary_path,
+        "Drive identity changed: {}",
+        changes.join(", ")
     );
+    Ok(())
+}
+
+// Only the transition from a saved snapshot to a new verification may
+// renumber disks. Every observation within the run must match exactly.
+fn check_previous(
+    binding: &Binding,
+    source: &VolumeIdentity,
+    secondary: &VolumeIdentity,
+    path: &Path,
+    copy: bool,
+) -> Result<()> {
+    if !copy
+        && volume::independent(&binding.source, &binding.secondary)
+        && volume::independent(source, secondary)
+    {
+        let mut primary = source.clone();
+        let mut backup = secondary.clone();
+        primary
+            .physical_disks
+            .clone_from(&binding.source.physical_disks);
+        backup
+            .physical_disks
+            .clone_from(&binding.secondary.physical_disks);
+        return check_identities(binding, &primary, &backup, path);
+    }
+    check_identities(binding, source, secondary, path)
+}
+
+fn check_binding(options: &Options<'_>, binding: &Binding) -> Result<()> {
+    check_identities(
+        binding,
+        &volume::identity(options.source)?,
+        &volume::identity(options.secondary)?,
+        options.secondary,
+    )?;
     ensure!(
         volume::identity(options.primary_artifacts)?.volume_id == binding.source.volume_id
             && volume::identity(options.secondary_artifacts)?.volume_id
@@ -381,12 +448,13 @@ fn execute_inner(
         "source and secondary resolve to the same directory"
     );
     if let Some(previous) = options.previous {
-        ensure!(
-            previous.source == source_identity
-                && previous.secondary == secondary_identity
-                && previous.secondary_root == options.secondary,
-            "source or bound secondary root/volume changed; no media was read"
-        );
+        check_previous(
+            previous,
+            &source_identity,
+            &secondary_identity,
+            options.secondary,
+            options.copy,
+        )?;
     }
     let source = inventory(options.source, &mut report.issues)?;
     let binding = Binding {
@@ -414,7 +482,7 @@ fn execute_inner(
     report.binding = Some(binding.clone());
     if let Some(previous) = options.previous {
         ensure!(
-            previous == &binding,
+            previous.files == binding.files,
             "frozen archive or bound secondary changed; restore it or use a new cycle"
         );
     }
@@ -701,6 +769,57 @@ fn copy_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_changes_name_each_side() {
+        let source = VolumeIdentity {
+            volume_id: "private-a".into(),
+            root_id: "private-folder".into(),
+            physical_disks: Some(vec![1]),
+        };
+        let mut secondary = source.clone();
+        secondary.volume_id = "private-b".into();
+        secondary.physical_disks = Some(vec![2]);
+        let binding = Binding {
+            source: source.clone(),
+            secondary: secondary.clone(),
+            secondary_root: "private-path".into(),
+            files: vec![],
+        };
+        let mut current = source.clone();
+        current.physical_disks = Some(vec![3]);
+        let mut swapped = secondary.clone();
+        swapped.physical_disks = Some(vec![1]);
+        let path = &binding.secondary_root;
+        check_previous(&binding, &current, &swapped, path, false).unwrap();
+        assert!(check_previous(&binding, &current, &swapped, path, true).is_err());
+        assert!(check_previous(&binding, &current, &swapped, Path::new("other"), false).is_err());
+        for disks in [None, Some(vec![]), Some(vec![3])] {
+            swapped.physical_disks = disks;
+            assert!(check_previous(&binding, &current, &swapped, path, false).is_err());
+        }
+        let mut replaced = current.clone();
+        replaced.root_id = "replacement".into();
+        assert!(check_previous(&binding, &replaced, &secondary, path, false).is_err());
+        replaced = current.clone();
+        replaced.volume_id = "replacement".into();
+        assert!(check_previous(&binding, &replaced, &secondary, path, false).is_err());
+        let error =
+            check_identities(&binding, &current, &secondary, &binding.secondary_root).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Drive identity changed: Primary disk numbers changed"
+        );
+        current.volume_id = "other".into();
+        secondary.root_id = "other".into();
+        secondary.physical_disks = None;
+        let error =
+            check_identities(&binding, &current, &secondary, Path::new("other")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Drive identity changed: Primary volume identifier changed, Primary disk numbers changed, Secondary folder identifier changed, Secondary disk numbers now unavailable, Secondary directory path changed"
+        );
+    }
 
     #[test]
     fn capacity_reserves_space_and_checks_overflow() {

@@ -124,11 +124,10 @@ pub fn run(
         replica::execute(&options, &mut |progress| {
             if let Some(run) = run {
                 if !bound {
-                    store.bind_replica(
-                        &args.cycle,
-                        &secondary,
-                        &serde_json::to_string(progress.binding)?,
-                    )?;
+                    // The verifier checked the frozen facts before progress.
+                    // Keep the original SQLite binding across disk renumbering.
+                    let frozen = previous.as_ref().unwrap_or(progress.binding);
+                    store.bind_replica(&args.cycle, &secondary, &serde_json::to_string(frozen)?)?;
                     bound = true;
                 }
                 store.replica_progress(
