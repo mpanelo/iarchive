@@ -75,6 +75,8 @@ class ReconcileTests(unittest.TestCase):
             if getattr(self, 'include_previews', False) and suffix == 'live':
                 for owner in (asset, master):
                     content = f"invented {owner['recordType']} thumbnail".encode()
+                    if owner is asset:
+                        content = getattr(self, 'preview_bytes', content)
                     owner['fields']['resJPEGThumbRes'] = {'size': len(content), 'fileChecksum': 'OPAQUE_PREVIEW',
                                                          'download_url_present': True}
                     owner['fields']['resJPEGThumbFileType'] = 'public.jpeg'

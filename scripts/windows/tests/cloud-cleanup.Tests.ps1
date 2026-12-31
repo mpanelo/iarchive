@@ -81,7 +81,14 @@ foreach ($mode in @('cleanup', 'recovery', 'failure', 'prepare', 'prepare failur
     }
     Assert-Check ($PWD.Path -eq $oldLocation -and [Console]::OutputEncoding.CodePage -eq $oldEncoding) 'Console or location was not restored.'
 }
-foreach ($invalid in @(@{ Recover = $true; Draft = $draft }, @{ Run = $attempt },
+$script:failCommand = $false
+Invoke-CloudCleanup -RepoRoot $fixture -Reopen
+Assert-Check ($script:captured -contains 'tools/cloud-cleanup/prepare_review.py' -and
+    $script:captured -contains '--reopen' -and $script:captured -notcontains 'tools/cloud-cleanup/run.py') 'Reopen must use the local editor.'
+Invoke-CloudCleanup -RepoRoot $fixture -Reopen -Draft $draft
+Assert-Check ($script:captured -contains '--resume' -and $script:captured -contains $draft) 'Missing saved review.'
+foreach ($invalid in @(@{ Reopen = $true; Prepare = $true }, @{ Reopen = $true; Recover = $true },
+    @{ Reopen = $true; Album = 'Synthetic' }, @{ Recover = $true; Draft = $draft }, @{ Run = $attempt },
     @{ Prepare = $true; Recover = $true }, @{ Prepare = $true; Draft = $draft },
     @{ PrimaryDrive = 'D:' },
     @{ Prepare = $true; PrimaryDrive = 'D:'; SecondaryDrive = 'D:' })) {

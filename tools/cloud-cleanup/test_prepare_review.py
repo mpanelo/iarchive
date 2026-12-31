@@ -24,10 +24,15 @@ from prototype import Plan, canonical, digest
 from review import serve
 
 
-class EvidenceReviewTests(unittest.TestCase):
+class ReviewFixture(unittest.TestCase):
     def setUp(self):
         self.fixture = fixtures.ReconcileTests()
         self.fixture.include_previews = getattr(self, 'include_previews', False)
+        if self.fixture.include_previews:
+            from PIL import Image
+            buffer = io.BytesIO()
+            Image.new('RGB', (960, 480), 'red').save(buffer, 'JPEG', comment=b'private metadata')
+            self.fixture.preview_bytes = buffer.getvalue()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.root = self.fixture.root
@@ -40,6 +45,41 @@ class EvidenceReviewTests(unittest.TestCase):
     def session(self):
         return ReviewDraft(*self.paths)
 
+
+class GalleryTests(ReviewFixture):
+    include_previews = True
+
+    def test_preview_auth_and_integrity(self):
+        from PIL import Image
+        session = self.session()
+        session.save(0)
+        session = ReviewDraft.reopen(Path(session.current.data()['outputs'][0]) / 'draft.json')
+        self.assertIn('Live Photo', session.state()['cards'])
+        with patch.object(socket, 'socket', SOCKET), patch.object(socket, 'getaddrinfo', DNS), serve(session) as url:
+            address = urlsplit(url)
+            def fetch(size, token):
+                connection = HTTPConnection(address.hostname, address.port, timeout=5)
+                try:
+                    connection.request('GET', '/api/preview/0/' + size, headers={'Authorization': 'Bearer ' + token})
+                    response = connection.getresponse()
+                    return response.status, response.headers, response.read()
+                finally:
+                    connection.close()
+            self.assertEqual(fetch('thumb', 'invalid')[0], 403)
+            for size, width in [('thumb', 640), ('large', 960)]:
+                status, headers, body = fetch(size, address.fragment)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers['Content-Type'], 'image/jpeg')
+                self.assertEqual(headers['Cache-Control'], 'no-store')
+                self.assertNotIn(b'private metadata', body)
+                self.assertEqual(Image.open(io.BytesIO(body)).size, (width, width // 2))
+            item = max(session.assets[0]['resources'], key=lambda r: r['size'])
+            (session.roots[0] / item['relative_path']).write_bytes(b'x' * item['size'])
+            self.assertEqual(fetch('thumb', address.fragment)[0], 409)
+            self.assertEqual(session.phase, 'stopped')
+
+
+class EvidenceReviewTests(ReviewFixture):
     def test_draft_keeps_variants_together(self):
         session = self.session()
         self.assertEqual(session.state()['selected'], [])
@@ -65,6 +105,8 @@ class EvidenceReviewTests(unittest.TestCase):
             self.assertEqual(json.loads((path / 'complete.json').read_text()), {'draft_sha256': plan.sha256})
             html = (path / 'review.html').read_text()
             self.assertIn('Saved review draft', html)
+            self.assertNotIn('data-index=', html)
+            self.assertNotIn('data:image/', html)
             self.assertNotIn('SYNTHETIC PREVIEW', html)
             self.assertNotIn('Confirm in Terminal', html)
             self.assertIn('disabled', html)
@@ -269,6 +311,18 @@ class EvidenceReviewTests(unittest.TestCase):
         self.assertEqual(session.state()['phase'], 'stopped')
         self.assertIsNone(session.state()['draft_digest'])
 
+    def test_picker_skips_retired_reviews(self):
+        folder = self.root / 'cloud-probe-test/state/replica' / ('disposable-' + 'a'*32 + '-run-2-local') / 'reviews'
+        for n, marker in enumerate(('', 'superseded.json', 'cleanup-started.json')):
+            review = folder / (str(n)*32)
+            review.mkdir(parents=True)
+            (review / 'draft.json').touch()
+            (review / 'complete.json').touch()
+            if marker:
+                (review / marker).touch()
+        with patch('builtins.input', side_effect=['9', '1']), redirect_stdout(io.StringIO()):
+            self.assertEqual(prepare_review.choose_draft(self.root), folder / ('0'*32) / 'draft.json')
+
     def test_loopback_saves_without_cloud_actions(self):
         session = self.session()
         def local_dns(host, *args, **kwargs):
@@ -287,6 +341,7 @@ class EvidenceReviewTests(unittest.TestCase):
                     return response.status, response.read().decode()
                 finally:
                     connection.close()
+            self.assertEqual(request('GET', '/api/preview/0/thumb')[0], 404)
             status, html = request('GET', '/')
             self.assertEqual(status, 200)
             self.assertIn('REVIEW DRAFT', html)
@@ -339,6 +394,17 @@ class EvidenceReviewTests(unittest.TestCase):
         self.assertIn('Reopen with:', output.getvalue())
         self.assertIn('--resume', output.getvalue())
         self.assertNotIn('full-asset-live', output.getvalue())
+        with patch.object(sys, 'argv', ['prepare_review.py', '--reopen']), \
+                patch('prepare_review.choose_draft', return_value=path), \
+                patch('review.serve', side_effect=opened), patch('webbrowser.open') as browser, \
+                patch('builtins.input', return_value=''), redirect_stdout(output):
+            self.assertEqual(prepare_review.main(), 0)
+            browser.assert_called_once_with('http://127.0.0.1:1234/#synthetic-token')
+            (Path(original.current.data()['outputs'][2]) / 'cleanup-started.json').touch()
+            with patch('sys.stderr', new_callable=io.StringIO) as error:
+                self.assertEqual(prepare_review.main(), 1)
+                self.assertIn('cleanup attempt', error.getvalue())
+            self.assertEqual(browser.call_count, 1)
 
 
 if __name__ == '__main__':

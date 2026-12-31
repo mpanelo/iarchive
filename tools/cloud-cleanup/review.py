@@ -5,6 +5,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import secrets
 import threading
 
@@ -13,7 +14,7 @@ from prototype import Blocked
 
 ASSETS = Path(__file__).parent
 MAX_BODY = 16 * 1024
-CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
 def cards(data: dict) -> str:
@@ -40,24 +41,31 @@ def cards(data: dict) -> str:
     return "".join(result)
 
 
-def draft_cards(data):
+def draft_cards(data, interactive=True):
     selected = {a['id'] for a in data['targets']}
     result = []
-    for asset in data['snapshot']['active']:
+    for index, asset in enumerate(data['snapshot']['active']):
         checked = asset['id'] in selected
         original = next(r for r in asset['resources'] if r['resource_field'] == 'resOriginalRes')
         title = original['relative_path'].rsplit('/', 1)[-1]
+        kind = 'Photo'
+        if any(r['resource_field'] == 'resOriginalVidComplRes' for r in asset['resources']):
+            kind = 'Live Photo'
+        elif original['file_type'] in ('com.apple.quicktime-movie', 'public.mpeg-4') or title.lower().endswith(('.mov', '.mp4', '.m4v')):
+            kind = 'Video'
+        preview = (f'<button class="tile" data-index="{index}" disabled aria-label="Enlarge {kind} {index + 1}">'
+                   f'<span>{kind} · {index + 1}</span><small>Loading preview…</small></button>'
+                   if interactive else f'<strong>{kind} · {index + 1}</strong> · Reopen for preview')
         resources = ''.join(f"<li><span>{escape(r['role'].replace('_', ' '))}"
                             f"<code>{escape(r['relative_path'])}</code></span><span>{r['size']:,} B</span></li>"
                             for r in asset['resources'])
         result.append(f'''<article class="asset-card {'selected' if checked else 'kept'}">
-<div class="card-body"><h3>{escape(title)}</h3><p class="asset-id">{escape(asset['id'])}</p>
-<p class="helper">Resource paths only · media previews are not generated.</p>
-<details open><summary>{len(asset['resources'])} observed variants</summary><ul class="variants">{resources}</ul></details>
+{preview}<div class="card-body">
 <label class="selection"><input type="checkbox" value="{escape(asset['id'], quote=True)}"
-{'checked' if checked else ''} aria-label="Include {escape(title, quote=True)} in review draft">
-<span class="selection-label">{'Include in draft' if checked else 'Keep in iCloud'}</span></label>
-<p class="selection-note">All variants stay together. Saving does not remove anything.</p></div></article>''')
+{'checked' if checked else ''} aria-label="Consider {kind} {index + 1} for removal">
+<span class="selection-label">{'Consider for removal' if checked else 'Keep in iCloud'}</span></label>
+<details><summary>{escape(title)} · {len(asset['resources'])} observed variants</summary>
+<p class="asset-id">{escape(asset['id'])}</p><ul class="variants">{resources}</ul></details></div></article>''')
     return ''.join(result)
 
 
@@ -66,10 +74,12 @@ def render(data: dict | None = None, phrase: str = "", *, draft_mode=False) -> s
     html = (ASSETS / "review.html").read_text(encoding="utf-8")
     if draft_mode:
         replacements = {
-            'OFFLINE DEMO': 'REVIEW DRAFT', 'Choose what to clear.': 'Choose items for your draft.',
-            'Uncheck anything you want to keep in iCloud.': 'Keep items unchecked to leave them out of your draft.',
+            '<body>': '<body class="gallery">',
+            'id="select-all"': 'id="select-all" hidden',
+            'OFFLINE DEMO': 'REVIEW DRAFT', 'Choose what to clear.': 'Review your album.',
+            'Uncheck anything you want to keep in iCloud.': 'Open a preview to enlarge it. Check only items to consider for removal.',
             'Synthetic items only. Previews are illustrations, not decoded media. Nothing will be removed from iCloud.':
-                'Local evidence only. Saving a draft does not authorize removal or change iCloud.',
+                'Editing retires the previous draft immediately. Save before closing. Nothing changes in iCloud.',
             'Confirm in Terminal': 'Draft saved', 'Demo limits': 'Verification limits',
             'Both folders are on one filesystem. Independent physical drives, real cloud relationships, full coverage, recovery and reclaimed space remain NOT VERIFIED.':
                 'Local bytes are rechecked when saving. Current physical-drive independence, cloud coverage and complete resource relationships remain NOT VERIFIED.',
@@ -86,7 +96,7 @@ def render(data: dict | None = None, phrase: str = "", *, draft_mode=False) -> s
         status = '' if data is None else ''.join(f'<dt>{escape(key)}</dt><dd>{escape(value)}</dd>'
                                                  for key, value in data['verification'].items())
         notice = '' if data is None else '<p>Saved review draft · read-only. This is not removal approval.</p>'
-        html = html.replace('__NOTICE__', notice + f'<dl id="verification-status" class="notice">{status}</dl>')
+        html = html.replace('__NOTICE__', notice + f'<details><summary>Verification status</summary><dl id="verification-status" class="notice">{status}</dl></details>')
     if data is None:
         return html.replace("__CONTENT__", "").replace("__BACKUPS__", "").replace("__NOTICE__", "")
     # Retained snapshots are read-only. Only the loopback editor can save choices.
@@ -95,7 +105,7 @@ def render(data: dict | None = None, phrase: str = "", *, draft_mode=False) -> s
     html = html.replace('<script src="/review.js" defer></script>', "")
     html = html.replace("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" "
                         "content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">")
-    html = html.replace("__CONTENT__", cards(data)).replace("__BACKUPS__", "".join(
+    html = html.replace("__CONTENT__", draft_cards(data, False) if draft_mode else cards(data)).replace("__BACKUPS__", "".join(
         f"<li><strong>Copy {n}</strong><code>{escape(root)}</code></li>" for n, root in enumerate(data["roots"], 1)))
     html = html.replace("__NOTICE__", "<p class=\"notice\">Saved preview · read-only. "
                         "Run the demo with --simulate to edit the selection.</p>")
@@ -175,6 +185,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/review.css", "/review.js"):
             mime = "text/css" if self.path.endswith(".css") else "text/javascript"
             return self.reply(200, (ASSETS / self.path[1:]).read_bytes(), mime + "; charset=utf-8")
+        match = re.fullmatch(r'/api/preview/(0|[1-9][0-9]{0,5})/(thumb|large)', self.path)
+        if match and getattr(self.server.session, 'review_draft', False):
+            try:
+                image = self.server.session.preview(int(match[1]), match[2] == 'large')
+            except Blocked:
+                return self.reply(409, {'error': 'Review stopped'})
+            if image:
+                return self.reply(200, image, 'image/jpeg')
         if self.path == "/api/state":
             return self.reply(200, self.server.session.state())
         self.reply(404, {"error": "Unknown review endpoint"})

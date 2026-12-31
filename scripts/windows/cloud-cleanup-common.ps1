@@ -7,11 +7,11 @@ function Invoke-CloudPython {
 }
 
 function Invoke-CloudCleanup {
-    param([string]$RepoRoot, [switch]$Prepare, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run,
+    param([string]$RepoRoot, [switch]$Prepare, [switch]$Reopen, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run,
         [string]$PrimaryDrive, [string]$SecondaryDrive)
-    if (($Prepare -and ($Recover -or $Draft -or $Run)) -or ($Recover -and ($Draft -or $Album)) -or
+    if (($Reopen -and ($Prepare -or $Recover -or $Album -or $Run)) -or ($Prepare -and ($Recover -or $Draft -or $Run)) -or ($Recover -and ($Draft -or $Album)) -or
         ($Run -and -not $Recover) -or (($PrimaryDrive -or $SecondaryDrive) -and -not $Prepare)) {
-        throw 'Use -Prepare for five disposable album items, cleanup with -Draft/-Album, or -Recover with optional -Run.'
+        throw 'Use -Reopen for a local review, -Prepare for five disposable album items, cleanup with -Draft/-Album, or -Recover with optional -Run.'
     }
     $environment = $null
     $oldEncoding = [Console]::OutputEncoding
@@ -26,7 +26,11 @@ function Invoke-CloudCleanup {
         $env:UV_PROJECT_ENVIRONMENT = Assert-SafeDirectory (Join-Path $RepoRoot 'tools\cloud-probe\.venv')
         $arguments = @('run', '--locked', '--project', 'tools/cloud-probe', '--python', '3.12',
             'python', 'tools/cloud-cleanup/run.py')
-        if ($Prepare) {
+        if ($Reopen) {
+            $arguments[-1] = 'tools/cloud-cleanup/prepare_review.py'
+            $arguments += '--reopen'
+            if ($Draft) { $arguments += @('--resume', $Draft) }
+        } elseif ($Prepare) {
             $exe = Join-Path (Assert-SafeDirectory (Join-Path $RepoRoot 'target\release')) 'iarchive.exe'
             Assert-Check (Test-Path -LiteralPath $exe -PathType Leaf) 'Run setup.ps1 and test.ps1 first.'
             Assert-Check (-not ((Get-Item -LiteralPath $exe -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unsafe verifier executable.'

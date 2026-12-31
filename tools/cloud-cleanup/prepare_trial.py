@@ -216,6 +216,7 @@ def prepare(args, account_session):
             raise Blocked('Review stopped without a usable saved draft')
         path = Path(session.current.data()['outputs'][0]) / 'draft.json'
         print(f'Saved draft: {path}')
+        print('Use cloud-cleanup.ps1 -Reopen to review again with both drives connected.')
         print('Preparation finished. Nothing was removed. A separate approved cleanup trial is required.')
         return 0
     finally:

@@ -1,13 +1,18 @@
 """Prepare local review drafts from reconciled evidence. No cloud operations."""
 
 import argparse
+import hashlib
+import io
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import shlex
+import stat
 import sys
 import threading
 import uuid
+import webbrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-prototype'))
 import reconcile as evidence
@@ -19,6 +24,24 @@ LIMITS = {'live_execution': 'UNAVAILABLE', 'removal_approved': False,
           'cloud_coverage': 'NOT VERIFIED', 'physical_drive_independence': 'NOT VERIFIED',
           'content_relationships': 'NOT VERIFIED'}
 ERRORS = (Blocked, OSError, ValueError, TypeError, KeyError, IndexError, RecursionError)
+
+
+def resized_jpeg(raw, edge):
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(io.BytesIO(raw), formats=['JPEG']) as image:
+            if image.width * image.height > 40_000_000:
+                return None
+            image.draft('RGB', (edge, edge))
+            image.thumbnail((edge, edge))
+            clean = ImageOps.exif_transpose(image).convert('RGB')
+            clean.info.clear()
+            out = io.BytesIO()
+            clean.save(out, 'JPEG', quality=88)
+            return out.getvalue()
+    except (Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+        return None
 
 
 class ReviewDraft:
@@ -200,6 +223,36 @@ class ReviewDraft:
         if len(names) != 1:
             raise Blocked('Saved draft copies refer to different revisions')
 
+    def preview(self, index, large):
+        with self.lock:
+            if self.phase != 'reviewing':
+                raise Blocked('Review stopped')
+            if not 0 <= index < len(self.assets):
+                return None
+            try:
+                self.check_inputs()
+                if self.current:
+                    self.check_saved(self.current)
+                resources = self.assets[index]['resources']
+                for item in sorted(resources, key=lambda r: -r['size']):
+                    if item['role'] != 'preview_image' or item['size'] > 32 * 1024**2:
+                        continue
+                    path = media_path(self.roots[0], item['relative_path'])
+                    if not stat.S_ISREG(path.lstat().st_mode):
+                        raise Blocked('Invalid preview')
+                    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+                    with os.fdopen(os.open(path, flags), 'rb') as stream:
+                        raw = stream.read(item['size'] + 1)
+                    if len(raw) != item['size'] or hashlib.sha256(raw).hexdigest() != item['recorded_sha256']:
+                        raise Blocked('Preview changed')
+                    jpeg = resized_jpeg(raw, 1920 if large else 640)
+                    if jpeg:
+                        return jpeg
+            except ERRORS:
+                self.stop()
+                raise Blocked('Preview evidence changed') from None
+            return None
+
     def selected_bytes(self):
         return sum(r['size'] for a in self.assets if a['id'] in self.selected for r in a['resources'])
 
@@ -307,8 +360,49 @@ class ReviewDraft:
                 self.phase = 'closed'
 
 
+def available_drafts(root):
+    """Enumerate only preparation output directories, checking each before descent."""
+    def children(parent, pattern):
+        try:
+            for child in safe_path(parent).iterdir():
+                if re.fullmatch(pattern, child.name):
+                    yield child
+        except (Blocked, OSError):
+            return
+
+    found = []
+    for run in children(root, r'cloud-probe-[\w-]+'):
+        for bundle in children(run / 'state' / 'replica', r'disposable-[a-f0-9]{32}-run-\d+-[\w-]+'):
+            for folder in children(bundle / 'reviews', r'[a-f0-9]{32}'):
+                try:
+                    safe_path(folder / 'complete.json')
+                    path = safe_path(folder / 'draft.json')
+                    if not any(os.path.lexists(folder / name) for name in ('superseded.json', 'cleanup-started.json')):
+                        found.append((path.stat().st_mtime, path))
+                except (Blocked, OSError):
+                    continue
+    return sorted(found, reverse=True)
+
+
+def choose_draft(root):
+    drafts = available_drafts(root)
+    if not drafts:
+        print('No completed local reviews found in this checkout.')
+        return None
+    for number, (stamp, path) in enumerate(drafts, 1):
+        print(f'{number}. {datetime.fromtimestamp(stamp):%Y-%m-%d %H:%M:%S}  {path.parent.name[:8]}')
+    while True:
+        choice = input('Review number (Enter cancels): ').strip()
+        if not choice:
+            return None
+        if choice in {str(i) for i in range(1, len(drafts) + 1)}:
+            return drafts[int(choice) - 1][1]
+        print('Choose a number from the list.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--reopen', action='store_true')
     parser.add_argument('--resume', type=Path, help='Reopen a published draft.json after checking all copies and media')
     parser.add_argument('--reconciliation', type=Path)
     parser.add_argument('--resource-report', type=Path)
@@ -319,10 +413,18 @@ def main():
     session = None
     try:
         paths = (args.reconciliation, args.resource_report, args.download_manifest)
+        if args.reopen and not args.resume:
+            args.resume = choose_draft(Path(__file__).absolute().parents[2] / '.smoke')
+            if not args.resume:
+                return 0
         if args.resume:
             if any(value is not None for value in (*paths, args.primary_prefix, args.secondary_prefix)):
                 raise Blocked('Use --resume alone; saved evidence cannot be overridden')
+            print('Checking the saved draft and both media copies...', flush=True)
             session = ReviewDraft.reopen(args.resume)
+            if any(os.path.lexists(Path(p) / 'cleanup-started.json') for p in session.current.data()['outputs']):
+                print('A cleanup attempt is recorded. Use recovery to inspect it.', file=sys.stderr)
+                return 1
         else:
             if any(path is None for path in paths):
                 raise Blocked('Supply all three evidence paths or --resume')
@@ -330,15 +432,29 @@ def main():
         from review import serve
         with serve(session) as url:
             print(f'Open the review: {url}', flush=True)
+            if args.reopen:
+                try:
+                    webbrowser.open(url)
+                except (webbrowser.Error, OSError):
+                    pass
             print('Save a review draft in the page. Nothing will be removed. Press Enter here to close.', flush=True)
             input()
-        if session.current is not None:
+        if session.current is not None and args.reopen:
+            print(f"Saved draft: {Path(session.current.data()['outputs'][0]) / 'draft.json'}")
+            print('Use cloud-cleanup.ps1 -Reopen to return to the gallery.')
+        elif session.current is not None:
             path = Path(session.current.data()['outputs'][0]) / 'draft.json'
             command = [sys.executable, str(Path(__file__).resolve()), '--resume', str(path)]
             reopen = '& ' + ' '.join("'" + arg.replace("'", "''") + "'" for arg in command) if os.name == 'nt' else shlex.join(command)
             print(f'Saved draft: {path}\nReopen with: {reopen}', flush=True)
+        elif session.phase == 'reviewing':
+            print('No current draft. Unsaved edits retired the previous draft.')
         return int(session.phase == 'stopped')
     except ERRORS:
+        if args.reopen:
+            print('Cannot verify this review. Check that both original drives are connected '
+                  'and the draft and evidence are unchanged.', file=sys.stderr)
+            return 1
         print('Review could not use complete, unchanged evidence. Prepare fresh reconciliation and try again.', file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):

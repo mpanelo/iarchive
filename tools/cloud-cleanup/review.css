@@ -67,3 +67,22 @@ summary { cursor: pointer; }
 .message { color: #923e28; font-size: 14px; }
 .action-bar { position: fixed; bottom: 0; left: 0; right: 0; background: #fffffff5; border: 1px solid var(--line); border-bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; backdrop-filter: blur(10px); border-radius: 12px 12px 0 0; padding-top: 16px; padding-bottom: 16px; }
 @media (max-width: 760px) { .card-grid { grid-template-columns: 1fr; } .masthead, main, .action-bar { padding-left: 20px; padding-right: 20px; } .steps { gap: 14px; flex-wrap: wrap; } .copy-row { flex-direction: column; } .action-bar { gap: 10px; } .action-bar strong { font-size: 14px; } .illustration { height: 170px; } }
+
+.gallery .steps, .gallery .eyebrow { display: none; }
+.gallery .action-bar { z-index: 2; }
+.gallery .section-heading { margin-top: 22px; }
+.gallery .card-grid { align-items: start; }
+.gallery .card-body { padding: 14px; }
+.gallery .selection { margin: 0 0 12px; padding: 10px; border: none; border-radius: 7px; background: #edf5ef; color: #17624e; }
+.gallery .selected { border-color: #aa461c; box-shadow: 0 0 0 2px #aa461c; }
+.gallery .selected .selection { background: #ffeadb; color: #8e3510; }
+.gallery .selection input { accent-color: #aa461c; }
+.tile { display: grid; place-items: center; position: relative; width: 100%; aspect-ratio: 4/3; padding: 0; border: none; border-radius: 0; background: #e4ebe6; }
+.tile:disabled { opacity: 1; }
+.tile:focus-visible { outline-offset: -4px; }
+.tile img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.tile span, .tile:not(:disabled)::after { position: absolute; z-index: 1; top: 12px; left: 12px; color: white; background: #122822cf; padding: 4px 10px; font-size: 12px; border-radius: 20px; }
+.tile:not(:disabled)::after { content: "Enlarge"; left: auto; right: 12px; }
+#viewer { background: #10211f; border: none; border-radius: 12px; color: white; text-align: right; }
+#viewer::backdrop { background: #071813df; }
+#enlargement img { display: block; max-width: 86vw; max-height: 76vh; margin-top: 10px; }

@@ -12,18 +12,24 @@ and save its JSON output as `reconciliation-private.json`. Use the same resource
 report and download manifest:
 
 ```sh
-python3 tools/cloud-cleanup/prepare_review.py --reconciliation reconciliation-private.json --resource-report resource-report-private.json --download-manifest download-manifest-private.json
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/prepare_review.py --reconciliation reconciliation-private.json --resource-report resource-report-private.json --download-manifest download-manifest-private.json
 ```
 
-On Windows, use `python` instead of `python3`.
+Use the locked cloud-probe environment for JPEG support. The Windows launcher
+sets this up automatically.
 
 1. Keep Terminal open and open its printed review link.
 2. Check items to include in a draft. Everything starts kept; variants stay together.
 3. Click **Save draft**. You can also save a draft that keeps everything.
 4. Adjust the selection and save again, or press Enter in Terminal to close.
 
-The page shows resource paths, byte counts and verification status. It does not
-generate media previews. Saving rehashes both copies and writes identical drafts
+Open a thumbnail to see the full frame. Press Escape or **Close** to return.
+Videos and Live Photos show a still. Expand the filename for variant details.
+Only previously downloaded JPEG previews are displayed. If none can be shown,
+leave the item kept. A previously selected item can still be unchecked.
+Saved HTML contains no photos. Keep the temporary review link private.
+
+Saving rehashes both copies and writes identical drafts
 under `reviews` in all three verification bundles, outside media. Each save has
 a SHA-256 digest; it is not a removal confirmation or an approval signature.
 Edits retire the previous draft. Changed evidence, missing or damaged files,
@@ -36,12 +42,27 @@ a check. Keep reports and drafts private, and run one writer at a time.
 
 ### Reopen a saved draft
 
-After closing a saved review, Terminal prints a **Reopen with** command. Run it
+On Windows, connect both original drives and run this from the same checkout.
+
+```powershell
+.\scripts\windows\cloud-cleanup.ps1 -Reopen
+```
+
+Choose a review by number, newest first. Press Enter without a number to
+cancel. The gallery opens after local checks, without Apple sign-in or media
+downloads. If the browser stays closed, open the link printed in Terminal.
+**Save before closing if you change a checkbox.** The first edit retires the
+previous draft immediately. Press Enter in Terminal to finish.
+
+To choose a specific file, use `-Reopen -Draft` together. `-Draft` alone
+starts the separate cleanup workflow.
+
+After closing a review started with Python, Terminal prints a **Reopen with** command. Run it
 to restore your choices. Any of the three published `draft.json` copies can be
 used with `--resume`:
 
 ```sh
-python3 tools/cloud-cleanup/prepare_review.py --resume /path/to/draft.json
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/prepare_review.py --resume /path/to/draft.json
 ```
 
 Reopening checks all three copies, the original evidence and both media roots.
@@ -187,6 +208,7 @@ apart; throttling or changed metadata stops the run without retry. Downloads and
 private evidence stay in the checkout's `.smoke` directory; drive copies use new
 `iarchive-sandbox\run-<id>` folders. Keep all these folders for the trial.
 Copies on the checkout alone do not prove independent backups.
+Use [Reopen a saved draft](#reopen-a-saved-draft) to return to the gallery.
 
 ### Run an approved cleanup
 
