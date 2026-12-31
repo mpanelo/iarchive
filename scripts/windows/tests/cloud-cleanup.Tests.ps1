@@ -87,7 +87,14 @@ Assert-Check ($script:captured -contains 'tools/cloud-cleanup/prepare_review.py'
     $script:captured -contains '--reopen' -and $script:captured -notcontains 'tools/cloud-cleanup/run.py') 'Reopen must use the local editor.'
 Invoke-CloudCleanup -RepoRoot $fixture -Reopen -Draft $draft
 Assert-Check ($script:captured -contains '--resume' -and $script:captured -contains $draft) 'Missing saved review.'
-foreach ($invalid in @(@{ Reopen = $true; Prepare = $true }, @{ Reopen = $true; Recover = $true },
+Invoke-CloudCleanup -RepoRoot $fixture -Inspect
+Assert-Check ($script:captured -contains 'tools/cloud-cleanup/inspect_cleanup.py' -and
+    $script:captured -notcontains 'tools/cloud-cleanup/run.py' -and $script:captured -notcontains '--run') 'Inspection must use only the local reader.'
+Invoke-CloudCleanup -RepoRoot $fixture -Inspect -Run $attempt
+Assert-Check ($script:captured -contains '--run' -and $script:captured -contains $attempt) 'Missing cleanup directory.'
+foreach ($invalid in @(@{ Inspect = $true; Prepare = $true }, @{ Inspect = $true; Recover = $true },
+    @{ Inspect = $true; Reopen = $true }, @{ Inspect = $true; Draft = $draft }, @{ Inspect = $true; Album = 'Synthetic' },
+    @{ Reopen = $true; Prepare = $true }, @{ Reopen = $true; Recover = $true },
     @{ Reopen = $true; Album = 'Synthetic' }, @{ Recover = $true; Draft = $draft }, @{ Run = $attempt },
     @{ Prepare = $true; Recover = $true }, @{ Prepare = $true; Draft = $draft },
     @{ PrimaryDrive = 'D:' },

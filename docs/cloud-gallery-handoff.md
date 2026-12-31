@@ -2,9 +2,31 @@
 
 The operator reported that the five-item preparation captured 21 resources
 (21,952,452 bytes) and ended without removal. Generated filenames made the
-old review hard to use. All five cards listed JPEG previews. The new gallery
-has been exercised with synthetic media only. The operator will assess the
-private album separately using [local reopen](cloud-cleanup.md#reopen-a-saved-draft).
+old review hard to use. All five cards listed JPEG previews. Synthetic gallery
+checks covered enlargement and saved selections. Use [local reopen](cloud-cleanup.md#reopen-a-saved-draft)
+only for eligible drafts. The attempted draft below is retired from use.
+
+## Windows removal trial
+
+The operator reported that fresh local checks passed on two OS-verified
+physical drives after both Windows disk numbers changed. One of five items
+was selected. Inspection showed one removal request and an accepted reply.
+The automated run stopped during the post-check. No verified original
+post-check was saved. The operator saw four items in the album and the
+selected item in Recently Deleted.
+
+Later read-only recovery found the deletion flag set, matching recorded
+resources and different asset and master tags. Recovery did not check album
+membership. The previous verifier required the master tag to stay unchanged.
+That could explain the stop, but the original failed condition is unknown.
+The four remaining items' metadata and manual restoration were not confirmed.
+Preserve the stopped outcome and never repeat the request.
+
+The revised [post-check rules](cloud-cleanup.md#inspect-saved-cleanup-and-recovery-records)
+have synthetic coverage in `tools/cloud-probe/test_cloud_workflow.py`.
+They have not been validated by another live removal. Review the accepted
+reply with both tags changed alongside the changed-resource, missing-flag,
+rejected-target and changed-album cases. Use synthetic fixtures only.
 
 ## Review boundaries
 

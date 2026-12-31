@@ -14,6 +14,7 @@ from cloud_removal import CloudRemoval
 from preflight import metadata_for, ordered
 from prototype import Blocked, Plan, canonical, digest, safe_path, write_new
 from resources import ResourceReportBlocked, build_resource_report
+from supervised import PostcheckFailure, PostcheckIssue
 
 
 def target_observations(draft, records):
@@ -64,23 +65,42 @@ class CloudCleanup:
 
     def postcheck(self, draft, states):
         if canonical(draft) != canonical(self.draft.data()):
-            raise Blocked('Post-check draft changed')
-        records = self.writer.lookup()
-        observations = target_observations(self.draft.data(), records)
+            raise PostcheckFailure(PostcheckIssue.DRAFT)
+        try:
+            records = self.writer.lookup()
+        except Blocked:
+            raise PostcheckFailure(PostcheckIssue.LOOKUP) from None
+        try:
+            observations = target_observations(self.draft.data(), records)
+        except Blocked:
+            raise PostcheckFailure(PostcheckIssue.OBSERVATIONS) from None
         removed = set()
         for item in observations:
             key, deleted = item['id'], item['deletion_flag'] == 1
-            if (not item['resources_match'] or not item['master_tag_matches']
-                    or states[key] == 'accepted' and not deleted
-                    or states[key] == 'rejected' and (deleted or not item['asset_tag_matches'])):
-                raise Blocked('Target postcondition differs from the reviewed resources or reply')
+            if not item['resources_match']:
+                raise PostcheckFailure(PostcheckIssue.RESOURCES)
+            if states[key] == 'accepted':
+                # A confirmed soft deletion can advance both owner tags.
+                if not deleted:
+                    raise PostcheckFailure(PostcheckIssue.DELETION)
+            else:
+                if not item['master_tag_matches']:
+                    raise PostcheckFailure(PostcheckIssue.MASTER_TAG)
+                if states[key] == 'rejected':
+                    if deleted:
+                        raise PostcheckFailure(PostcheckIssue.REJECTED)
+                    if not item['asset_tag_matches']:
+                        raise PostcheckFailure(PostcheckIssue.ASSET_TAG)
             if deleted:
                 removed.add(key)
         remaining = self.draft.data()
         remaining['assets'] = [a for a in remaining['assets'] if a['id'] not in removed]
-        current = self._metadata(remaining, allow_empty=True).snapshot()
+        try:
+            current = self._metadata(remaining, allow_empty=True).snapshot()
+        except Blocked:
+            raise PostcheckFailure(PostcheckIssue.ALBUM_READ) from None
         if canonical(ordered(current)) != canonical(ordered(metadata_for(remaining, SOURCE))):
-            raise Blocked('Remaining album changed after the request')
+            raise PostcheckFailure(PostcheckIssue.ALBUM_MATCH)
         return {'targets': observations, 'lookup_records': records, 'remaining_album': current, 'remaining_album_matched': True,
                 'unknown_replies_remain_unresolved': True}
 

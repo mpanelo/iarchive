@@ -16,6 +16,7 @@ from requests.adapters import HTTPAdapter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-cleanup'))
 import cleanup as demo
 import supervised
+import inspect_cleanup
 from cloud_workflow import CloudCleanup, recover_run
 from conflict import Pacer
 from prompts import Cancelled
@@ -82,7 +83,7 @@ class CloudWorkflowTests(unittest.TestCase):
             for op in body['operations']:
                 key = op['record']['recordName']
                 record = next(r for r in self.records if r['recordName'] == key)
-                if self.fault == 'partial' and key == 'full-asset-live':
+                if self.fault in ('partial', 'rejected_master', 'rejected_asset') and key == 'full-asset-live':
                     value['records'].append({'recordName': key, 'serverErrorCode': 'CONFLICT'})
                     continue
                 self.removed.add(key)
@@ -91,9 +92,15 @@ class CloudWorkflowTests(unittest.TestCase):
                 value['records'].append(copy.deepcopy(record))
             if self.fault == 'lost_after':
                 raise Timeout('SECRET_LOST_REPLY')
-            if self.fault == 'resource':
+            if self.fault in ('resource', 'both_tags', 'rejected_master', 'no_flag'):
                 master = next(r for r in self.records if r['recordName'] == 'full-master-live')
+                master['recordChangeTag'] = 'new-master-tag'
+            if self.fault == 'resource':
                 master['fields']['resOriginalRes']['value']['size'] += 1
+            if self.fault == 'no_flag':
+                record['fields']['isDeleted'] = {'value': 0}
+            if self.fault == 'rejected_asset':
+                record['recordChangeTag'] = 'unexpected-tag'
             if self.fault == 'kept':
                 next(r for r in self.records if r['recordName'] == 'full-asset-photo')['recordChangeTag'] = 'changed'
         elif kind == 'lookup':
@@ -131,6 +138,9 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertEqual(self.calls.count('modify'), 1)
         self.assertEqual(self.topology.call_count, 2)
         self.assertEqual(inspect_run(flow.outputs[0])['accepted'], 1)
+        lines = inspect_cleanup.report(flow.outputs[1])
+        self.assertIn('Remaining album matched.', lines)
+        self.assertIn('No recovery observations found.', lines)
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         for name in ('replies.json', 'postcheck.json', 'result.json', 'complete.json'):
             copies = {(output / name).read_bytes() for output in flow.outputs}
@@ -138,6 +148,43 @@ class CloudWorkflowTests(unittest.TestCase):
             self.assertNotIn(b'SECRET', copies.pop())
         with self.assertRaisesRegex(Blocked, 'closed'):
             flow.execute(flow.plan)
+        self.assertEqual(self.calls.count('modify'), 1)
+
+    def test_inspection_separates_later_recovery(self):
+        flow = self.workflow()
+        flow.prepare()
+        self.fault = 'lookup'
+        self.assertFalse(self.confirm(flow)['complete'])
+        self.fault = None
+        recovery = recover_run(flow.outputs[0], self.service, album.ROOT, self.zones, Pacer())
+        calls = list(self.calls)
+        before = {p: p.read_bytes() for root in flow.outputs for p in root.rglob('*') if p.is_file()}
+        with patch.object(sys, 'argv', ['inspect_cleanup.py']), patch('builtins.input', return_value=str(flow.outputs[2])), \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(inspect_cleanup.main(), 0)
+        text = output.getvalue()
+        self.assertIn('recorded reply: accepted', text)
+        self.assertIn('Stopped at: post-check - target lookup failed', text)
+        self.assertIn('Later recovery 1', text)
+        self.assertIn('deletion flag set, resources matched', text)
+        self.assertNotIn('full-asset-live', text)
+        self.assertNotIn('SECRET', text)
+        self.assertNotIn(str(flow.outputs[0]), text)
+        self.assertEqual(self.calls, calls)
+        self.assertEqual(before, {p: p.read_bytes() for root in flow.outputs for p in root.rglob('*') if p.is_file()})
+        (Path(recovery['outputs'][1]) / 'observations.json').write_text('{}')
+        with self.assertRaisesRegex(Blocked, 'copies|records differ'):
+            inspect_cleanup.report(flow.outputs[0])
+
+    def test_confirmed_deletion_allows_both_tags(self):
+        flow = self.workflow()
+        flow.prepare()
+        self.fault = 'both_tags'
+        result = self.confirm(flow)
+        self.assertTrue(result['complete'], result['finding'])
+        lines = inspect_cleanup.report(flow.outputs[0])
+        self.assertIn('Target 1 deletion flag set, resources matched, asset tag differed, master tag differed', lines)
+        self.assertIn('Remaining album matched.', lines)
         self.assertEqual(self.calls.count('modify'), 1)
 
     def test_empty_album_is_checked_after_removal(self):
@@ -161,7 +208,9 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertEqual(self.calls.count('modify'), 1)
 
     def test_unknown_outcomes_require_read_only_recovery(self):
-        for fault in ('lost_before', 'lost_after', 'lookup', 'resource', 'kept'):
+        reasons = {'lookup': 'LOOKUP', 'resource': 'RESOURCES', 'kept': 'ALBUM_MATCH',
+                   'no_flag': 'DELETION', 'rejected_master': 'MASTER_TAG', 'rejected_asset': 'ASSET_TAG'}
+        for fault in ('lost_before', 'lost_after', *reasons):
             # Each case has a fresh saved draft and no reusable attempted plan.
             self.session = self.fixture.fixture.session()
             self.session.draft(0, ['full-asset-live'])
@@ -180,6 +229,9 @@ class CloudWorkflowTests(unittest.TestCase):
                 self.assertFalse(result['complete'])
                 self.assertEqual(self.calls.count('modify'), 1)
                 self.assertNotIn('SECRET', canonical(result))
+                if fault in reasons:
+                    self.assertEqual(result['finding'], reasons[fault])
+                    self.assertIn('Stopped at: post-check - ', '\n'.join(inspect_cleanup.report(flow.outputs[0])))
                 if fault in ('lost_before', 'lost_after'):
                     prior = {p: p.read_bytes() for output in flow.outputs for p in output.iterdir() if p.is_file()}
                     self.fault = None

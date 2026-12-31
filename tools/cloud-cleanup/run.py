@@ -18,7 +18,7 @@ from probe import (PIN, ProbeBlocked, authenticated_account, discover_zones, new
                    save_new, verify_second_factor)
 from prompts import Cancelled, confirm
 from prototype import Blocked, canonical
-from supervised import Backups, Cleanup, MAX_TARGETS
+from supervised import Backups, Cleanup, MAX_TARGETS, postcheck_message
 from session_cache import CleanupService, session_cache
 
 
@@ -277,6 +277,9 @@ def main():
                 flow.prepare()
                 result = flow.confirm_and_execute()
                 connected.summary['status'] = 'completed' if result['complete'] else 'stopped'
+                reason = postcheck_message(result.get('finding'))
+                if reason:
+                    print(f'Post-check stopped: {reason}.')
                 print('Cleanup post-checks passed. Both local copies are preserved.' if result['complete'] else
                       'Cleanup stopped with unresolved or rejected items. Use read-only recovery; never retry this draft.')
                 return int(not result['complete'])

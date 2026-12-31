@@ -205,6 +205,7 @@ class CloudLauncherTests(unittest.TestCase):
         self.assertEqual(summaries[0]['modification_requests'], 1)
         self.assertEqual(summaries[0]['status'], 'stopped')
         self.assertIn('unresolved', output)
+        self.assertIn('Post-check stopped: target lookup failed', output)
         self.assertNotIn('Stopped before removal', output)
         self.assertEqual(self.fixture.calls.count('modify'), 1)
 

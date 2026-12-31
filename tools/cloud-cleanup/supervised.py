@@ -3,6 +3,7 @@
 import argparse
 import copy
 from datetime import datetime, timezone
+from enum import Enum
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,31 @@ LIMITS = {'live_execution': 'UNAVAILABLE', 'server_version_condition': 'NOT ENFO
           'recovery_and_space_reclaimed': 'NOT VERIFIED'}
 CLOUD_MODE = 'SUPERVISED_ICLOUD_CLEANUP'
 CLOUD_LIMITS = {**LIMITS, 'live_execution': 'SEPARATE_APPROVAL_REQUIRED'}
+
+
+class PostcheckIssue(Enum):
+    DRAFT = 'review draft changed'
+    LOOKUP = 'target lookup failed or returned invalid records'
+    OBSERVATIONS = 'target identities or resources could not be verified'
+    RESOURCES = 'target master identity or resource metadata differed'
+    DELETION = 'accepted target missing deletion confirmation'
+    REJECTED = 'rejected target marked deleted'
+    ASSET_TAG = 'rejected target asset tag changed'
+    MASTER_TAG = 'master tag changed without an accepted removal'
+    ALBUM_READ = 'remaining album could not be read consistently'
+    ALBUM_MATCH = 'remaining album differed from expected items or metadata'
+    SAVE = 'post-check observations could not be saved'
+
+
+class PostcheckFailure(Blocked):
+    def __init__(self, issue):
+        self.issue = issue
+        super().__init__(issue.value)
+
+
+def postcheck_message(finding):
+    # Only emit known labels, even when inspecting externally supplied records.
+    return next((issue.value for issue in PostcheckIssue if finding == issue.name), None)
 
 
 class Backups:
@@ -263,13 +289,17 @@ class Cleanup:
                     stage = 'postcheck'
                     observation = self.provider.postcheck(self.draft.data(), states)
                     if observation is not None:
+                        stage = 'save_postcheck'
                         self.publish('postcheck.json', observation)
                         postcheck_sha = digest(observation)
                     finding = 'Some request outcomes remain unresolved' if 'unknown' in states.values() else None
-                except (*ERRORS, TimeoutError, KeyboardInterrupt):
+                except (*ERRORS, TimeoutError, KeyboardInterrupt) as error:
                     states = dict.fromkeys(states, 'unknown')
                     finding = {'request': 'Request outcome unavailable', 'reply': 'Reply identities or outcomes uncertain',
-                               'postcheck': 'Exact postcondition not established'}[stage]
+                               'postcheck': 'Exact postcondition not established',
+                               'save_postcheck': PostcheckIssue.SAVE.name}[stage]
+                    if stage == 'postcheck' and isinstance(error, PostcheckFailure):
+                        finding = error.issue.name
                 for key, status in states.items():
                     journal.append(key, status, 'No retry or automatic restore')
                 result = {'mode': self.mode, 'plan_sha256': plan.sha256, 'outcomes': states,
@@ -323,13 +353,18 @@ def load_run(path):
 
 def inspect_run(path):
     """Read saved outcomes only. Never resume or issue a provider request."""
+    return verified_run(path)[0]
+
+
+def verified_run(path):
+    """Return the summary and the exact records checked against all copies."""
     plan, outputs = load_run(path)
     data = plan.data()
     events = read_events(outputs, plan)
     if not events:
         if any(os.path.lexists(output / name) for output in outputs for name in ('result.json', 'complete.json')):
             raise Blocked('Cleanup outcomes have no journal; do not retry')
-        return {'state': 'NO_REQUEST_RECORDED', 'retry_allowed': False}
+        return {'state': 'NO_REQUEST_RECORDED', 'retry_allowed': False}, outputs, None, {}
     same_copies(tuple(output.parent.parent for output in outputs), 'cleanup-started.json',
                 {'plan_sha256': plan.sha256, 'outputs': data['outputs']})
     try:
@@ -337,10 +372,11 @@ def inspect_run(path):
         same_copies(outputs, 'result.json', result)
         same_copies(outputs, 'complete.json', {'plan_sha256': plan.sha256, 'result_sha256': digest(result)})
     except ERRORS:
-        return {'state': 'UNRESOLVED; INSPECT MANUALLY', 'retry_allowed': False}
+        return {'state': 'UNRESOLVED; INSPECT MANUALLY', 'retry_allowed': False}, outputs, None, {}
     targets = {op['record']['recordName'] for op in data['request']['operations']}
     outcomes = evidence.object_value(result.get('outcomes'))
     complete = all(status == 'accepted' for status in outcomes.values())
+    records = {}
     for name in ('replies', 'postcheck'):
         expected_sha = result.get(name + '_sha256')
         if expected_sha is not None:
@@ -348,6 +384,7 @@ def inspect_run(path):
             same_copies(outputs, name + '.json', value)
             if digest(value) != expected_sha:
                 raise Blocked('Cleanup observation digest changed')
+            records[name] = value
     if (result.get('plan_sha256') != plan.sha256 or result.get('mode') != data['mode'] or result.get('limits') != data['limits']
             or type(result.get('request_count')) is not int or result['request_count'] not in (0, 1)
             or result['request_count'] == 0 and any(status != 'unknown' for status in outcomes.values())
@@ -362,7 +399,7 @@ def inspect_run(path):
     return {'state': 'COMPLETED' if result['complete'] else 'STOPPED; INSPECT MANUALLY', 'retry_allowed': False,
             'accepted': sum(s == 'accepted' for s in result['outcomes'].values()),
             'rejected': sum(s == 'rejected' for s in result['outcomes'].values()),
-            'unknown': sum(s == 'unknown' for s in result['outcomes'].values())}
+            'unknown': sum(s == 'unknown' for s in result['outcomes'].values())}, outputs, result, records
 
 
 def main():

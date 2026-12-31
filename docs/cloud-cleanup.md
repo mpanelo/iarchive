@@ -3,7 +3,8 @@
 Review and rehearsal commands leave iCloud unchanged. The separate Windows
 launcher can move a confirmed selection to Recently Deleted after fresh backup
 checks. Live cleanup is under evaluation; use only a separately approved
-disposable selection until the connected two-drive trial is recorded.
+disposable selection. The [Windows trial](cloud-gallery-handoff.md#windows-removal-trial)
+ended with an unresolved automated post-check.
 
 ## Review matched archive items
 
@@ -56,6 +57,15 @@ previous draft immediately. Press Enter in Terminal to finish.
 
 To choose a specific file, use `-Reopen -Draft` together. `-Draft` alone
 starts the separate cleanup workflow.
+
+If you see **Review search incomplete**, the list includes only accessible
+reviews. **Access denied** identifies a path Windows would not let the
+launcher check. The draft may still exist. Use the account that ran
+preparation. If you originally used **Run as administrator**, use that
+same account and elevation to reopen. If you are unsure, check the folder's
+**Properties > Security > Advanced** for its owner or ask your administrator
+to inspect it. Keep access restricted. Do not reset permissions or repeat
+preparation just to locate a draft.
 
 After closing a review started with Python, Terminal prints a **Reopen with** command. Run it
 to restore your choices. Any of the three published `draft.json` copies can be
@@ -229,6 +239,63 @@ and remaining album. Concurrent edits cannot be prevented. It preserves local
 copies and never purges, retries or restores automatically. A stopped or unknown
 result requires inspection; rerunning the same draft is refused. Keep Terminal
 output, account sessions and all saved records private.
+
+### If deep verification fails
+
+The first local check runs before sign-in. A failed check stops cleanup.
+The launcher reports the verifier exit code and recognized findings, keeping
+raw errors and private filenames out of the message. Exit 1 indicates a
+command error. Exit 2 means the verifier returned an incomplete result.
+
+- For access or storage errors, check permissions and free space for the
+  checkout and both drive artifact folders.
+- For identity or independence errors, check that the original two physical
+  drives are connected at their original locations. Primary and secondary
+  refer to the roles chosen during preparation.
+  - A changed volume or folder identifier means the recorded drive volume
+    or media directory no longer matches. Check for reassigned drive letters
+    or a recreated directory.
+  - A path mismatch means the verifier found a different location than
+    expected. Keep the original folders and records in place.
+  - Windows may renumber disks after reconnection. [Deep verification](replication.md)
+    accepts renumbering between independent snapshots. If a disk warning
+    persists, stop and check that both drives stayed connected and Windows
+    could identify their separate physical disks throughout verification.
+- For changed, missing, extra or unreadable files, preserve both copies and
+  investigate the differences before proceeding. Do not overwrite either copy.
+- For an unclassified failure, keep the records and report the exit code.
+
+An older manifest cannot substitute for fresh verification. To view the
+gallery without starting cleanup, [reopen the draft](#reopen-a-saved-draft).
+
+### Inspect saved cleanup and recovery records
+
+Connect both original drives and use the same Windows account and elevation
+as the cleanup attempt.
+
+```powershell
+.\scripts\windows\cloud-cleanup.ps1 -Inspect
+```
+
+Paste the **Cleanup records** directory from the original attempt. Omit
+the trailing recovery folder and its ID. You can also supply the cleanup
+directory with `-Run`.
+
+Inspection checks all three record copies locally. It does not sign in,
+download media, retry removal or change records. A successful inspection
+only means the report could be read. Compare the recorded reply and original
+outcome with any later recovery observations. New runs distinguish failed
+target lookups, changed resources, missing deletion confirmation, rejected
+target changes, album read or comparison failures and record publication
+failures. Older runs may only identify the stage. Recovery does not check
+album membership or reconstruct a missing post-check. Never retry the draft.
+
+Before removal, both asset and master change tags must match the review.
+After an accepted reply, both tags may change if the lookup confirms deletion,
+the same asset and master, and unchanged recorded resources. The remaining
+album must still match the expected items and metadata. Rejected items must
+remain undeleted with unchanged tags. An unknown reply stays unresolved
+even if a later lookup shows deletion.
 
 ### Read-only recovery
 

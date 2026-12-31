@@ -3,15 +3,19 @@ function Invoke-CloudPython {
     param([string[]]$ArgumentList)
     # Keep the console attached for getpass, MFA, y/N prompts and Ctrl+C.
     & uv @ArgumentList
-    if ($LASTEXITCODE -ne 0) { throw "Cleanup stopped with exit code $LASTEXITCODE. Inspect its retained records before proceeding." }
+    if ($LASTEXITCODE -ne 0) {
+        if ($ArgumentList -contains 'tools/cloud-cleanup/inspect_cleanup.py') { throw 'Local inspection stopped. See the diagnostic above.' }
+        throw "Cleanup stopped with exit code $LASTEXITCODE. Inspect its retained records before proceeding."
+    }
 }
 
 function Invoke-CloudCleanup {
-    param([string]$RepoRoot, [switch]$Prepare, [switch]$Reopen, [switch]$Recover, [string]$Draft, [string]$Album, [string]$Run,
+    param([string]$RepoRoot, [switch]$Prepare, [switch]$Reopen, [switch]$Recover, [switch]$Inspect, [string]$Draft, [string]$Album, [string]$Run,
         [string]$PrimaryDrive, [string]$SecondaryDrive)
     if (($Reopen -and ($Prepare -or $Recover -or $Album -or $Run)) -or ($Prepare -and ($Recover -or $Draft -or $Run)) -or ($Recover -and ($Draft -or $Album)) -or
-        ($Run -and -not $Recover) -or (($PrimaryDrive -or $SecondaryDrive) -and -not $Prepare)) {
-        throw 'Use -Reopen for a local review, -Prepare for five disposable album items, cleanup with -Draft/-Album, or -Recover with optional -Run.'
+        ($Inspect -and ($Prepare -or $Reopen -or $Recover -or $Draft -or $Album)) -or
+        ($Run -and -not ($Recover -or $Inspect)) -or (($PrimaryDrive -or $SecondaryDrive) -and -not $Prepare)) {
+        throw 'Use -Inspect or -Recover with optional -Run, -Reopen for a local review, -Prepare for five disposable album items, or cleanup with -Draft/-Album.'
     }
     $environment = $null
     $oldEncoding = [Console]::OutputEncoding
@@ -26,7 +30,10 @@ function Invoke-CloudCleanup {
         $env:UV_PROJECT_ENVIRONMENT = Assert-SafeDirectory (Join-Path $RepoRoot 'tools\cloud-probe\.venv')
         $arguments = @('run', '--locked', '--project', 'tools/cloud-probe', '--python', '3.12',
             'python', 'tools/cloud-cleanup/run.py')
-        if ($Reopen) {
+        if ($Inspect) {
+            $arguments[-1] = 'tools/cloud-cleanup/inspect_cleanup.py'
+            if ($Run) { $arguments += @('--run', $Run) }
+        } elseif ($Reopen) {
             $arguments[-1] = 'tools/cloud-cleanup/prepare_review.py'
             $arguments += '--reopen'
             if ($Draft) { $arguments += @('--resume', $Draft) }
