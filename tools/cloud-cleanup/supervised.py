@@ -41,8 +41,9 @@ class PostcheckIssue(Enum):
 
 
 class PostcheckFailure(Blocked):
-    def __init__(self, issue):
+    def __init__(self, issue, observations=None):
         self.issue = issue
+        self.observations = copy.deepcopy(observations)
         super().__init__(issue.value)
 
 
@@ -300,6 +301,13 @@ class Cleanup:
                                'save_postcheck': PostcheckIssue.SAVE.name}[stage]
                     if stage == 'postcheck' and isinstance(error, PostcheckFailure):
                         finding = error.issue.name
+                        if error.observations is not None:
+                            try:
+                                self.publish('postcheck.json', error.observations)
+                            except ERRORS:
+                                finding = PostcheckIssue.SAVE.name
+                            else:
+                                postcheck_sha = digest(error.observations)
                 for key, status in states.items():
                     journal.append(key, status, 'No retry or automatic restore')
                 result = {'mode': self.mode, 'plan_sha256': plan.sha256, 'outcomes': states,
@@ -315,6 +323,19 @@ class Cleanup:
             except (*ERRORS, KeyboardInterrupt):
                 self.phase = 'blocked'
                 raise
+
+
+def read_intent(outputs, plan):
+    """Read agreed intent for inspection/recovery only; never authorize a write."""
+    event = evidence.object_value(evidence.load_input(safe_path(outputs[0]) / 'journal/000001.json')[0])
+    same_copies(outputs, 'journal/000001.json', event)
+    if (set(event) != {'sequence', 'previous_sha256', 'plan_sha256', 'asset_id', 'status', 'detail', 'at'}
+            or type(event.get('sequence')) is not int or event['sequence'] != 1
+            or event.get('previous_sha256') is not None or event.get('plan_sha256') != plan.sha256
+            or event.get('asset_id') is not None or event.get('status') != 'attempted'
+            or not isinstance(event.get('detail'), str) or not isinstance(event.get('at'), str)):
+        raise Blocked('Recovery requires agreed attempted intent; never retry')
+    return event
 
 
 def read_events(outputs, plan):
@@ -385,6 +406,10 @@ def verified_run(path):
             if digest(value) != expected_sha:
                 raise Blocked('Cleanup observation digest changed')
             records[name] = value
+    if complete and data['mode'] == CLOUD_MODE:
+        post = evidence.object_value(records.get('postcheck', {}))
+        if post.get('complete', True) is not True or post.get('remaining_album_matched') is not True:
+            raise Blocked('Completed cleanup lacks a complete post-check; do not retry')
     if (result.get('plan_sha256') != plan.sha256 or result.get('mode') != data['mode'] or result.get('limits') != data['limits']
             or type(result.get('request_count')) is not int or result['request_count'] not in (0, 1)
             or result['request_count'] == 0 and any(status != 'unknown' for status in outcomes.values())

@@ -80,6 +80,7 @@ class Preflight:
             raise Blocked('Review selection changed; prepare a new preflight')
         self.session.check_inputs()
         self.session.check_saved(self.draft)
+        self.session.require_previews(data['selected'])
 
     def refresh(self):
         self.check_selection()

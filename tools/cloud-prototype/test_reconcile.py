@@ -97,15 +97,15 @@ class ReconcileTests(unittest.TestCase):
                 url = f"https://cvws.icloud-content.com/{suffix}/{field}?token=SECRET_SIGNED_URL"
                 urls[(owner["recordType"], owner["recordName"], field)] = url
                 bodies[url] = content
-            if getattr(self, 'include_previews', False) and suffix == 'live':
+            previews = getattr(self, 'preview_bytes', {})
+            if getattr(self, 'include_previews', False) and (suffix == 'live' or (suffix, 'CPLAsset') in previews):
                 for owner in (asset, master):
-                    content = f"invented {owner['recordType']} thumbnail".encode()
-                    if owner is asset:
-                        content = getattr(self, 'preview_bytes', content)
+                    content = previews.get((suffix, owner['recordType']),
+                                           f"invented {owner['recordType']} thumbnail".encode())
                     owner['fields']['resJPEGThumbRes'] = {'size': len(content), 'fileChecksum': 'OPAQUE_PREVIEW',
                                                          'download_url_present': True}
                     owner['fields']['resJPEGThumbFileType'] = 'public.jpeg'
-                    url = f"https://cvws.icloud-content.com/{owner['recordType']}/thumb?token=SECRET_SIGNED_URL"
+                    url = f"https://cvws.icloud-content.com/{suffix}/{owner['recordType']}/thumb?token=SECRET_SIGNED_URL"
                     urls[(owner['recordType'], owner['recordName'], 'resJPEGThumbRes')] = url
                     bodies[url] = content
             observation["assets"].append(asset)
@@ -164,10 +164,12 @@ class ReconcileTests(unittest.TestCase):
         if getattr(self, 'include_previews', False):
             # Fixture provenance is owner-qualified. The fixed original-download
             # experiment intentionally cannot select both same-named previews.
-            template = next(plan['binding'] for plan in plans if plan['binding']['asset_id'] == 'full-asset-live')
             for record in (*observation['assets'], *observation['masters']):
                 if 'resJPEGThumbRes' not in record['fields']:
                     continue
+                owner = next(asset for asset in observation['assets'] if record['recordName'] in
+                             (asset['recordName'], asset['fields']['masterRef']['recordName']))
+                template = next(plan['binding'] for plan in plans if plan['binding']['asset_id'] == owner['recordName'])
                 resource = record['fields']['resJPEGThumbRes']
                 binding = {**template, 'resource_record_type': record['recordType'],
                            'resource_record_id': record['recordName'], 'resource_record_change_tag': record['recordChangeTag'],

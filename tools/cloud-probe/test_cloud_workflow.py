@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-cleanup'))
 import cleanup as demo
 import supervised
 import inspect_cleanup
-from cloud_workflow import CloudCleanup, recover_run
+from cloud_workflow import CloudCleanup, recover_run, recovery_input
 from conflict import Pacer
 from prompts import Cancelled
 from prototype import Blocked, canonical
@@ -49,6 +49,16 @@ class CloudWorkflowTests(unittest.TestCase):
         topology = patch.object(supervised.evidence, 'fresh_replica', return_value=(fresh, 'unused', proof))
         self.topology = topology.start()
         self.addCleanup(topology.stop)
+
+    def reset_review(self):
+        self.session = self.fixture.fixture.session()
+        self.session.draft(0, ['full-asset-live'])
+        self.session.save(1)
+        self.records = copy.deepcopy(self.fixture.records)
+        for record in self.records:
+            if record['recordType'] == 'CPLAsset':
+                record['fields']['isDeleted'] = {'value': None}
+        self.removed, self.calls, self.fault = set(), [], None
 
     def workflow(self, *, all_items=False):
         if all_items:
@@ -173,8 +183,7 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertEqual(self.calls, calls)
         self.assertEqual(before, {p: p.read_bytes() for root in flow.outputs for p in root.rglob('*') if p.is_file()})
         (Path(recovery['outputs'][1]) / 'observations.json').write_text('{}')
-        with self.assertRaisesRegex(Blocked, 'copies|records differ'):
-            inspect_cleanup.report(flow.outputs[0])
+        self.assertIn('1 recovery record could not be verified.', inspect_cleanup.report(flow.outputs[0]))
 
     def test_confirmed_deletion_allows_both_tags(self):
         flow = self.workflow()
@@ -212,14 +221,7 @@ class CloudWorkflowTests(unittest.TestCase):
                    'no_flag': 'DELETION', 'rejected_master': 'MASTER_TAG', 'rejected_asset': 'ASSET_TAG'}
         for fault in ('lost_before', 'lost_after', *reasons):
             # Each case has a fresh saved draft and no reusable attempted plan.
-            self.session = self.fixture.fixture.session()
-            self.session.draft(0, ['full-asset-live'])
-            self.session.save(1)
-            self.records = copy.deepcopy(self.fixture.records)
-            for record in self.records:
-                if record['recordType'] == 'CPLAsset':
-                    record['fields']['isDeleted'] = {'value': None}
-            self.removed, self.calls, self.fault = set(), [], None
+            self.reset_review()
             flow = self.workflow()
             flow.prepare()
             self.fault = fault
@@ -232,6 +234,17 @@ class CloudWorkflowTests(unittest.TestCase):
                 if fault in reasons:
                     self.assertEqual(result['finding'], reasons[fault])
                     self.assertIn('Stopped at: post-check - ', '\n'.join(inspect_cleanup.report(flow.outputs[0])))
+                    post = json.loads((flow.outputs[0] / 'postcheck.json').read_text())
+                    self.assertIs(post['complete'], False)
+                    self.assertEqual(post['finding'], reasons[fault])
+                    self.assertEqual(len({(output / 'postcheck.json').read_bytes() for output in flow.outputs}), 1)
+                    self.assertNotIn('SECRET', canonical(post))
+                    if fault != 'lookup':
+                        self.assertEqual(len(post['lookup_records']), 2)
+                        self.assertEqual(post['targets'][0]['id'], 'full-asset-live')
+                    if fault == 'kept':
+                        self.assertIs(post['remaining_album_matched'], False)
+                        self.assertEqual(len(post['remaining_album']['assets']), 1)
                 if fault in ('lost_before', 'lost_after'):
                     prior = {p: p.read_bytes() for output in flow.outputs for p in output.iterdir() if p.is_file()}
                     self.fault = None
@@ -242,6 +255,105 @@ class CloudWorkflowTests(unittest.TestCase):
                     self.assertEqual(prior, {p: p.read_bytes() for p in prior})
                     self.assertEqual(inspect_run(flow.outputs[0])['unknown'], 1)
                     self.assertEqual(self.calls.count('modify'), 1)
+
+    def test_interrupted_outcomes_remain_inspectable(self):
+        names = ('replies.json', 'postcheck.json', 'result.json', 'complete.json',
+                 'journal/000002.json', 'journal/000003.json')
+        write = supervised.write_new
+        for name in names:
+            for side in range(3):
+                self.reset_review()
+                flow = self.workflow()
+                flow.prepare()
+                def fail(path, content):
+                    if path == flow.outputs[side] / name:
+                        raise OSError('Synthetic publication failure')
+                    write(path, content)
+                with self.subTest(file=name, side=side), patch.object(supervised, 'write_new', side_effect=fail), \
+                        patch.object(demo, 'write_new', side_effect=fail):
+                    try:
+                        result = self.confirm(flow)
+                    except OSError:
+                        pass
+                    else:
+                        self.assertFalse(result['complete'])
+                self.assertEqual(self.calls.count('modify'), 1)
+                prior = {p: p.read_bytes() for output in flow.outputs for p in output.rglob('*') if p.is_file()}
+                lines = inspect_cleanup.report(flow.outputs[0])
+                self.assertNotIn('Original outcome: COMPLETED', lines)
+                self.assertIn('Original outcomes unchanged. Never retry this draft.', lines)
+                recovery = recover_run(flow.outputs[0], self.service, album.ROOT, self.zones, Pacer())
+                self.assertFalse(recovery['outcomes_changed'])
+                self.assertFalse(recovery['retry_allowed'])
+                self.assertEqual(prior, {p: p.read_bytes() for p in prior})
+                self.assertEqual(self.calls.count('modify'), 1)
+                self.assertIn('Later recovery 1 (album membership not checked)', inspect_cleanup.report(flow.outputs[-1]))
+                with self.assertRaisesRegex(Blocked, 'already started cleanup'):
+                    self.workflow().prepare()
+                self.assertEqual(self.calls.count('modify'), 1)
+
+    def test_recovery_requires_agreed_intent(self):
+        flow = self.workflow()
+        flow.prepare()
+        self.fault = 'lost_after'
+        self.confirm(flow)
+        paths = [p / 'journal/000001.json' for p in flow.outputs]
+        originals = {p: p.read_bytes() for p in paths}
+        calls = list(self.calls)
+        for case in ('missing', 'different', 'not_attempted', 'missing_field', 'sequence', 'marker', 'plan'):
+            marker = flow.outputs[-1].parent.parent / 'cleanup-started.json'
+            plan = flow.outputs[-1] / 'plan.json'
+            prior = {p: p.read_bytes() for p in [*paths, marker, plan]}
+            try:
+                if case == 'missing':
+                    paths[-1].unlink()
+                elif case == 'different':
+                    event = json.loads(originals[paths[-1]])
+                    event['at'] = 'different'
+                    paths[-1].write_text(canonical(event), encoding='utf-8')
+                elif case in ('not_attempted', 'missing_field', 'sequence'):
+                    for path in paths:
+                        event = json.loads(originals[path])
+                        if case == 'not_attempted':
+                            event['status'] = 'completed'
+                        elif case == 'sequence':
+                            event['sequence'] = True
+                        else:
+                            event.pop('previous_sha256')
+                        path.write_text(canonical(event), encoding='utf-8')
+                else:
+                    (marker if case == 'marker' else plan).unlink()
+                with self.subTest(case=case), self.assertRaises((Blocked, OSError)):
+                    recovery_input(flow.outputs[0])
+                self.assertEqual(self.calls, calls)
+            finally:
+                for path, content in prior.items():
+                    path.write_bytes(content)
+
+    def test_partial_recovery_preserves_valid_observations(self):
+        write = __import__('cloud_workflow').write_new
+        for name in ('observations.json', 'complete.json'):
+            for side in range(3):
+                self.reset_review()
+                flow = self.workflow()
+                flow.prepare()
+                self.fault = 'lookup'
+                self.assertFalse(self.confirm(flow)['complete'])
+                self.fault = None
+                first = recover_run(flow.outputs[0], self.service, album.ROOT, self.zones, Pacer())
+                def fail(path, content):
+                    if path.name == name and flow.outputs[side] in path.parents:
+                        raise OSError('Synthetic recovery interruption')
+                    write(path, content)
+                with self.subTest(file=name, side=side), patch('cloud_workflow.write_new', side_effect=fail), \
+                        self.assertRaises(OSError):
+                    recover_run(flow.outputs[0], self.service, album.ROOT, self.zones, Pacer())
+                lines = inspect_cleanup.report(flow.outputs[0])
+                self.assertIn('Later recovery 1 (album membership not checked)', lines)
+                self.assertIn('1 recovery record could not be verified.', lines)
+                self.assertEqual(self.calls.count('modify'), 1)
+                self.assertFalse(first['outcomes_changed'])
+                self.assertEqual(inspect_run(flow.outputs[0])['unknown'], 1)
 
     def test_drive_and_confirmation_gates_precede_writes(self):
         provider = CloudCleanup(self.service, album.ROOT, self.zones, album.NAME, self.session.current, Pacer())
@@ -283,6 +395,14 @@ class CloudWorkflowTests(unittest.TestCase):
                 self.assertNotIn('modify', self.calls)
             finally:
                 path.write_bytes(original)
+
+    def test_unavailable_preview_blocks_final_request(self):
+        flow = self.workflow()
+        flow.prepare()
+        with patch('prepare_review.resized_jpeg', return_value=None), self.assertRaisesRegex(Blocked, 'decodable preview'):
+            self.confirm(flow)
+        self.assertNotIn('modify', self.calls)
+        self.assertFalse(any((Path(p) / 'cleanup-started.json').exists() for p in flow.draft.data()['outputs']))
 
     def test_partial_intent_prevents_http_dispatch(self):
         flow = self.workflow()

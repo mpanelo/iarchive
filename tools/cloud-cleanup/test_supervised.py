@@ -39,7 +39,7 @@ class SupervisedTests(unittest.TestCase):
         self.assertEqual(request['operations'], [{'operationType': 'update', 'record': {
             'recordType': 'CPLAsset', 'recordName': target['id'], 'recordChangeTag': target['asset_change_tag'],
             'fields': {'isDeleted': {'value': 1}}}}])
-        self.assertEqual(len(target['resources']), 3)
+        self.assertEqual(len(target['resources']), 5)
         self.assertEqual([a['id'] for a in cleanup.provider.metadata.current['assets']], ['full-asset-photo'])
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         self.assertEqual(inspect_run(cleanup.outputs[1]), {'state': 'COMPLETED', 'retry_allowed': False,

@@ -64,33 +64,43 @@ class CloudCleanup:
                 for item in self.writer.remove(request)]
 
     def postcheck(self, draft, states):
+        evidence = {'schema': 1, 'complete': False, 'remaining_album_matched': None,
+                    'unknown_replies_remain_unresolved': True}
+
+        def fail(issue):
+            # Only validated/projected observations and fixed labels reach disk.
+            evidence['finding'] = issue.name
+            raise PostcheckFailure(issue, evidence)
+
         if canonical(draft) != canonical(self.draft.data()):
-            raise PostcheckFailure(PostcheckIssue.DRAFT)
+            fail(PostcheckIssue.DRAFT)
         try:
             records = self.writer.lookup()
         except Blocked:
-            raise PostcheckFailure(PostcheckIssue.LOOKUP) from None
+            fail(PostcheckIssue.LOOKUP)
+        evidence['lookup_records'] = records
         try:
             observations = target_observations(self.draft.data(), records)
         except Blocked:
-            raise PostcheckFailure(PostcheckIssue.OBSERVATIONS) from None
+            fail(PostcheckIssue.OBSERVATIONS)
+        evidence['targets'] = observations
         removed = set()
         for item in observations:
             key, deleted = item['id'], item['deletion_flag'] == 1
             if not item['resources_match']:
-                raise PostcheckFailure(PostcheckIssue.RESOURCES)
+                fail(PostcheckIssue.RESOURCES)
             if states[key] == 'accepted':
                 # A confirmed soft deletion can advance both owner tags.
                 if not deleted:
-                    raise PostcheckFailure(PostcheckIssue.DELETION)
+                    fail(PostcheckIssue.DELETION)
             else:
                 if not item['master_tag_matches']:
-                    raise PostcheckFailure(PostcheckIssue.MASTER_TAG)
+                    fail(PostcheckIssue.MASTER_TAG)
                 if states[key] == 'rejected':
                     if deleted:
-                        raise PostcheckFailure(PostcheckIssue.REJECTED)
+                        fail(PostcheckIssue.REJECTED)
                     if not item['asset_tag_matches']:
-                        raise PostcheckFailure(PostcheckIssue.ASSET_TAG)
+                        fail(PostcheckIssue.ASSET_TAG)
             if deleted:
                 removed.add(key)
         remaining = self.draft.data()
@@ -98,21 +108,25 @@ class CloudCleanup:
         try:
             current = self._metadata(remaining, allow_empty=True).snapshot()
         except Blocked:
-            raise PostcheckFailure(PostcheckIssue.ALBUM_READ) from None
-        if canonical(ordered(current)) != canonical(ordered(metadata_for(remaining, SOURCE))):
-            raise PostcheckFailure(PostcheckIssue.ALBUM_MATCH)
-        return {'targets': observations, 'lookup_records': records, 'remaining_album': current, 'remaining_album_matched': True,
-                'unknown_replies_remain_unresolved': True}
+            fail(PostcheckIssue.ALBUM_READ)
+        evidence['remaining_album'] = current
+        evidence['remaining_album_matched'] = canonical(ordered(current)) == canonical(ordered(metadata_for(remaining, SOURCE)))
+        if not evidence['remaining_album_matched']:
+            fail(PostcheckIssue.ALBUM_MATCH)
+        evidence['complete'] = True
+        return evidence
 
 
 def recovery_input(path):
     """Validate the attempted selection locally before asking for account access."""
-    from supervised import load_run, read_events, same_copies
+    from supervised import load_run, read_intent, same_copies
     plan, outputs = load_run(path)
     data = plan.data()
-    events = read_events(outputs, plan)
-    if data['mode'] != 'SUPERVISED_ICLOUD_CLEANUP' or not events or events[0].get('status') != 'attempted':
+    if data['mode'] != 'SUPERVISED_ICLOUD_CLEANUP':
         raise Blocked('Recovery requires an attempted connected cleanup')
+    # Outcome tails can diverge after a request. Agreed durable intent is enough
+    # for new read-only observations, never for retrying or declaring success.
+    read_intent(outputs, plan)
     same_copies(tuple(output.parent.parent for output in outputs), 'cleanup-started.json',
                 {'plan_sha256': plan.sha256, 'outputs': data['outputs']})
     envelope = data['draft']

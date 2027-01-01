@@ -36,7 +36,7 @@ class PreflightTests(unittest.TestCase):
         data = gate.plan.data()
         self.assertEqual(data['draft_sha256'], self.draft.sha256)
         self.assertEqual([a['id'] for a in data['targets']], ['full-asset-live'])
-        self.assertEqual(len(data['targets'][0]['resources']), 3)
+        self.assertEqual(len(data['targets'][0]['resources']), 5)
         self.assertEqual(data['kept'], ['full-asset-photo'])
         self.assertEqual(data['bytes'], self.draft.data()['bytes'])
         receipt = gate.finish(plan)

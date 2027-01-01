@@ -17,15 +17,22 @@ def recoveries(outputs, plan_hash):
         except FileNotFoundError:
             continue
         names.update(p.name for p in parent.iterdir() if re.fullmatch('[a-f0-9]{32}', p.name))
+    verified, unavailable = [], 0
     for name in sorted(names):
-        folders = tuple(safe_path(output / 'recovery' / name) for output in outputs)
-        value = evidence.object_value(evidence.load_input(folders[0] / 'observations.json')[0])
-        same_copies(folders, 'observations.json', value)
-        same_copies(folders, 'complete.json', {'plan_sha256': plan_hash, 'observations_sha256': digest(value)})
-        if (value['plan_sha256'] != plan_hash or value['outputs'] != list(map(str, folders))
-                or value['retry_allowed'] is not False or value['outcomes_changed'] is not False):
-            raise Blocked('Invalid recovery')
-        yield value
+        try:
+            folders = tuple(safe_path(output / 'recovery' / name) for output in outputs)
+            value = evidence.object_value(evidence.load_input(folders[0] / 'observations.json')[0])
+            same_copies(folders, 'observations.json', value)
+            same_copies(folders, 'complete.json', {'plan_sha256': plan_hash, 'observations_sha256': digest(value)})
+            if (value['plan_sha256'] != plan_hash or value['outputs'] != list(map(str, folders))
+                    or value['retry_allowed'] is not False or value['outcomes_changed'] is not False
+                    or not isinstance(value.get('at'), str)):
+                raise Blocked('Invalid recovery')
+            verified.append(value)
+        except ERRORS:
+            # Omit unverified facts without hiding other, complete observations.
+            unavailable += 1
+    return verified, unavailable
 
 
 def target_lines(observation, ids):
@@ -47,11 +54,22 @@ def target_lines(observation, ids):
 
 
 def report(path):
-    summary, outputs, result, records = verified_run(path)
-    if result is None or result['mode'] != CLOUD_MODE:
-        raise Blocked('No verified cloud result')
-    ids = set(result['outcomes'])
-    lines = [f"Original outcome: {summary['state']}", f"Removal requests: {result['request_count']}"]
+    try:
+        summary, outputs, result, records = verified_run(path)
+    except ERRORS:
+        result = None
+    if result is None:
+        from cloud_workflow import recovery_input
+        plan, outputs, draft = recovery_input(path)
+        ids, plan_hash, records = set(draft.data()['selected']), plan.sha256, {}
+        lines = ['Original outcome: UNRESOLVED; INSPECT MANUALLY',
+                 'Removal requests: UNKNOWN; attempted intent recorded.',
+                 'Outcome records are incomplete or inconsistent.']
+    else:
+        if result['mode'] != CLOUD_MODE:
+            raise Blocked('No verified cloud result')
+        ids, plan_hash = set(result['outcomes']), result['plan_sha256']
+        lines = [f"Original outcome: {summary['state']}", f"Removal requests: {result['request_count']}"]
     if 'replies' in records:
         replies = records['replies']
         if len(replies) != len(ids) or {r['id'] for r in replies} != ids:
@@ -67,23 +85,29 @@ def report(path):
               'Reply identities or outcomes uncertain': 'reply validation',
               'Exact postcondition not established': 'post-check (specific cause not recorded)',
               'Some request outcomes remain unresolved': 'unresolved reply'}
-    if not result['complete']:
+    if result is not None and not result['complete']:
         reason = postcheck_message(result['finding'])
         stage = stages.get(result['finding'], 'rejected reply' if summary['rejected'] else 'unknown')
         lines.append('Stopped at: ' + ('post-check - ' + reason if reason else stage))
     if 'postcheck' in records:
         post = records['postcheck']
-        lines.append('Original post-check')
-        lines.extend(target_lines(post, ids))
+        lines.append('Original post-check' if post.get('complete', True) is True else 'Original post-check incomplete')
+        if 'targets' in post:
+            lines.extend(target_lines(post, ids))
+        else:
+            lines.append('Target observations unavailable.')
         lines.append('Remaining album matched.' if post['remaining_album_matched'] is True else 'Album match unconfirmed.')
     else:
         lines.append('No verified original post-check saved.')
-    observations = sorted(recoveries(outputs, result['plan_sha256']), key=lambda item: item['at'])
+    observations, unavailable = recoveries(outputs, plan_hash)
+    observations.sort(key=lambda item: item['at'])
     for number, observation in enumerate(observations, 1):
         lines.append(f'Later recovery {number} (album membership not checked)')
         lines.extend(target_lines(observation, ids))
     if not observations:
         lines.append('No recovery observations found.')
+    if unavailable:
+        lines.append(f'{unavailable} recovery record' + ('s' if unavailable != 1 else '') + ' could not be verified.')
     lines.append('Original outcomes unchanged. Never retry this draft.')
     return lines
 

@@ -227,6 +227,10 @@ class ReviewDraft:
         with self.lock:
             if self.phase != 'reviewing':
                 raise Blocked('Review stopped')
+            return self._preview(index, large)
+
+    def _preview(self, index, large):
+        with self.lock:
             if not 0 <= index < len(self.assets):
                 return None
             try:
@@ -255,6 +259,12 @@ class ReviewDraft:
 
     def selected_bytes(self):
         return sum(r['size'] for a in self.assets if a['id'] in self.selected for r in a['resources'])
+
+    def require_previews(self, selected):
+        # Selection eligibility is enforced here, not just by browser controls.
+        for index, asset in enumerate(self.assets):
+            if asset['id'] in selected and self._preview(index, False) is None:
+                raise Blocked('Selected items need a decodable preview; keep unavailable items')
 
     def editable(self, revision):
         if self.phase != 'reviewing':
@@ -299,6 +309,8 @@ class ReviewDraft:
             if (not isinstance(selected, list) or any(type(key) is not str for key in selected)
                     or len(selected) != len(set(selected)) or not set(selected) <= allowed):
                 raise Blocked('Selection must contain unique full item IDs from this review')
+            # Always allow deselection, including choices in an older draft.
+            self.require_previews(set(selected) - set(self.selected))
             try:
                 self.check_inputs()
                 if self.current is not None:
@@ -319,6 +331,7 @@ class ReviewDraft:
         from review import render
         with self.lock:
             self.editable(revision)
+            self.require_previews(self.selected)
             try:
                 self.check()
                 if self.current is not None:

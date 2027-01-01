@@ -91,7 +91,7 @@ class ObservedDownloadTests(unittest.TestCase):
         provider, run, summary = self.fixture.provider(), self.run_directory('success'), {}
         observed.download(provider, self.baseline, run, summary)
         self.assertTrue(summary['completed'])
-        self.assertEqual((summary['media_gets'], summary['metadata_requests']), (6, 18))
+        self.assertEqual((summary['media_gets'], summary['metadata_requests']), (8, 18))
         manifest_path = run / 'download-manifest-private.json'
         manifest = json.loads(manifest_path.read_text())
         complete = json.loads((run / 'complete.json').read_text())
@@ -103,7 +103,7 @@ class ObservedDownloadTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(a.read_bytes()).hexdigest(), item['response_sha256'])
         previews = [item for item in manifest['resources'] if item['resource_field'] == 'resJPEGThumbRes']
         self.assertEqual({item['resource_record_type'] for item in previews}, {'CPLAsset', 'CPLMaster'})
-        self.assertEqual(len({item['copy_a'] for item in previews}), 2)
+        self.assertEqual(len({item['copy_a'] for item in previews}), 4)
         for path in run.glob('*.json'):
             self.assertNotIn('https://', path.read_text())
         self.fixture.session.request.assert_not_called()
@@ -124,7 +124,7 @@ class ObservedDownloadTests(unittest.TestCase):
         records, _ = load_input(Path(replica['artifact_bundles'][0]) / 'manifest.jsonl', jsonl=True)
         result = reconcile(json.loads((run / 'resource-report-private.json').read_text()), manifest, records)
         self.assertEqual(result['findings'], [])
-        self.assertEqual(result['summary']['matched_resources'], 6)
+        self.assertEqual(result['summary']['matched_resources'], 8)
         self.assertEqual(result['limits']['physical_drive_independence'], 'NOT VERIFIED')
 
     def test_metadata_drift_blocks_completion(self):
@@ -137,7 +137,7 @@ class ObservedDownloadTests(unittest.TestCase):
             self.on_get = (lambda: setattr(self.fixture, 'mutate', change)) if phase == 'after' else None
             with self.subTest(phase=phase), self.assertRaisesRegex(observed.Blocked, 'Fresh metadata differs'):
                 observed.download(provider, self.baseline, run, {})
-            self.assertEqual(len(self.gets), 0 if phase == 'before' else 6)
+            self.assertEqual(len(self.gets), 0 if phase == 'before' else 8)
             self.assertFalse((run / 'download-manifest-private.json').exists())
             self.assertFalse((run / 'complete.json').exists())
             self.fixture.mutate, self.on_get = None, None
@@ -203,7 +203,7 @@ class ObservedDownloadTests(unittest.TestCase):
             def change():
                 if case == 'baseline':
                     self.path.write_text('{}')
-                elif case == 'copy' and len(self.gets) == 6:
+                elif case == 'copy' and len(self.gets) == 8:
                     path = next((run / 'copy-b').iterdir())
                     path.write_bytes(b'changed')
             self.on_get = change
@@ -215,7 +215,7 @@ class ObservedDownloadTests(unittest.TestCase):
             with self.subTest(case=case), rejection:
                 observed.download(provider, self.baseline, run, summary)
             self.path.write_bytes(original)
-            self.assertEqual(len(self.gets), 1 if case == 'baseline' else 6 if case == 'copy' else 0)
+            self.assertEqual(len(self.gets), 1 if case == 'baseline' else 8 if case == 'copy' else 0)
             self.assertFalse((run / 'download-manifest-private.json').exists())
             if case == 'existing':
                 self.assertEqual((run / 'copy-a/keep.jpg').read_bytes(), b'keep')
@@ -256,6 +256,7 @@ class ObservedDownloadTests(unittest.TestCase):
 
         # Five distinct owners can carry 21 resources; a 22nd remains forbidden.
         data = self.baseline.data()
+        data['assets'][1]['resources'] = [r for r in data['assets'][1]['resources'] if r['resource_field'] == 'resOriginalRes']
         for number in range(3):
             asset = copy.deepcopy(data['assets'][0])
             asset.update(id='extra-asset-' + str(number), master_id='extra-master-' + str(number))
@@ -303,7 +304,7 @@ class ObservedDownloadTests(unittest.TestCase):
             def answer(prompt):
                 self.assertEqual(prompt, 'Download these resources? [y/N] ')
                 self.assertIn('Destination: ' + str(run), output.getvalue())
-                self.assertIn('6 resources', output.getvalue())
+                self.assertIn('8 resources', output.getvalue())
                 self.assertIn('Album: ' + fixtures.album.NAME, output.getvalue())
                 self.assertNotIn(self.baseline.sha256, output.getvalue())
                 self.assertEqual(self.gets, [])
@@ -311,7 +312,7 @@ class ObservedDownloadTests(unittest.TestCase):
                     self.path.write_text('{}')
                 if case in ('eof', 'interrupt'):
                     raise EOFError if case == 'eof' else KeyboardInterrupt
-                return {'blank': '', 'no': 'N', 'invalid': 'DOWNLOAD 6 RESOURCES old-digest', 'yes': 'YES'}.get(case, ' y ')
+                return {'blank': '', 'no': 'N', 'invalid': 'DOWNLOAD 8 RESOURCES old-digest', 'yes': 'YES'}.get(case, ' y ')
             with self.subTest(case=case), patch.object(sys, 'argv', args), patch.object(observed, 'Baseline', return_value=self.baseline), \
                     patch.object(sys.stdin, 'isatty', return_value=case != 'notty'), patch.object(errors, 'isatty', return_value=True), \
                     patch('builtins.input', side_effect=answer) as approval, \
@@ -326,7 +327,7 @@ class ObservedDownloadTests(unittest.TestCase):
             self.assertEqual(approval.call_count, 0 if case in ('offline', 'notty') else 1)
             self.assertEqual(authenticate.call_count, 1 if success or case == 'account' else 0)
             self.assertEqual(discover.call_count, int(success))
-            self.assertEqual(len(self.gets), 6 if success else 0)
+            self.assertEqual(len(self.gets), 8 if success else 0)
             self.assertNotIn('SECRET', output.getvalue() + errors.getvalue())
             self.assertNotIn('local@example.test', output.getvalue() + errors.getvalue())
             if success:

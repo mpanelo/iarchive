@@ -27,7 +27,8 @@ sets this up automatically.
 Open a thumbnail to see the full frame. Press Escape or **Close** to return.
 Videos and Live Photos show a still. Expand the filename for variant details.
 Only previously downloaded JPEG previews are displayed. If none can be shown,
-leave the item kept. A previously selected item can still be unchecked.
+the server refuses new selection, saving that choice or starting preflight.
+A previously selected item can still be unchecked.
 Saved HTML contains no photos. Keep the temporary review link private.
 
 Saving rehashes both copies and writes identical drafts
@@ -283,12 +284,18 @@ directory with `-Run`.
 
 Inspection checks all three record copies locally. It does not sign in,
 download media, retry removal or change records. A successful inspection
-only means the report could be read. Compare the recorded reply and original
+only means the report could be read. Incomplete or inconsistent outcome copies
+remain unresolved. Complete recovery observations can still be shown; unverified
+recovery records are counted and omitted. Compare the recorded reply and original
 outcome with any later recovery observations. New runs distinguish failed
 target lookups, changed resources, missing deletion confirmation, rejected
 target changes, album read or comparison failures and record publication
 failures. Older runs may only identify the stage. Recovery does not check
 album membership or reconstruct a missing post-check. Never retry the draft.
+
+Failed post-checks retain available validated target and album observations.
+They are marked incomplete and do not establish successful cleanup. If saving
+fails, partial copies remain unverified. Keep these private records for diagnosis.
 
 Before removal, both asset and master change tags must match the review.
 After an accepted reply, both tags may change if the lookup confirms deletion,
@@ -308,7 +315,10 @@ Reconnect both drives so all three record copies are readable, then run:
 Paste the attempted cleanup directory printed by the earlier run. Answer `y`
 to sign in for target lookups only. Recovery records fresh observations beside
 all three copies and prints their path. It does not retry, restore, clear intent
-or change the original outcomes. Inspect Recently Deleted manually and restore
+or change the original outcomes. Matching plans, attempted intent and draft
+markers are required in all three locations. Outcome journals may have different
+tails after an interruption; recovery does not treat those tails as proof of success.
+Inspect Recently Deleted manually and restore
 the disposable test item there when required. Never empty Recently Deleted for
 this trial.
 

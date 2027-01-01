@@ -25,14 +25,22 @@ from review import serve
 
 
 class ReviewFixture(unittest.TestCase):
+    include_previews = True
+
     def setUp(self):
         self.fixture = fixtures.ReconcileTests()
-        self.fixture.include_previews = getattr(self, 'include_previews', False)
+        self.fixture.include_previews = self.include_previews
         if self.fixture.include_previews:
             from PIL import Image
-            buffer = io.BytesIO()
-            Image.new('RGB', (960, 480), 'red').save(buffer, 'JPEG', comment=b'private metadata')
-            self.fixture.preview_bytes = buffer.getvalue()
+            self.fixture.preview_bytes = {}
+            for suffix, colors in [('live', ('red', 'blue')), ('photo', ('green', 'yellow'))]:
+                for owner, color in zip(('CPLAsset', 'CPLMaster'), colors):
+                    buffer = io.BytesIO()
+                    size = (960, 480) if owner == 'CPLAsset' else (480, 240)
+                    Image.new('RGB', size, color).save(buffer, 'JPEG', comment=b'private metadata')
+                    self.fixture.preview_bytes[suffix, owner] = buffer.getvalue()
+            if hasattr(self, 'preview_payload'):
+                self.fixture.preview_bytes = dict.fromkeys(self.fixture.preview_bytes, self.preview_payload)
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.root = self.fixture.root
@@ -57,26 +65,72 @@ class GalleryTests(ReviewFixture):
         self.assertIn('Live Photo', session.state()['cards'])
         with patch.object(socket, 'socket', SOCKET), patch.object(socket, 'getaddrinfo', DNS), serve(session) as url:
             address = urlsplit(url)
-            def fetch(size, token):
+            def fetch(size, token, index=0):
                 connection = HTTPConnection(address.hostname, address.port, timeout=5)
                 try:
-                    connection.request('GET', '/api/preview/0/' + size, headers={'Authorization': 'Bearer ' + token})
+                    connection.request('GET', f'/api/preview/{index}/' + size, headers={'Authorization': 'Bearer ' + token})
                     response = connection.getresponse()
                     return response.status, response.headers, response.read()
                 finally:
                     connection.close()
             self.assertEqual(fetch('thumb', 'invalid')[0], 403)
-            for size, width in [('thumb', 640), ('large', 960)]:
-                status, headers, body = fetch(size, address.fragment)
-                self.assertEqual(status, 200)
-                self.assertEqual(headers['Content-Type'], 'image/jpeg')
-                self.assertEqual(headers['Cache-Control'], 'no-store')
-                self.assertNotIn(b'private metadata', body)
-                self.assertEqual(Image.open(io.BytesIO(body)).size, (width, width // 2))
+            for index, asset in enumerate(session.assets):
+                color = (254, 0, 0) if asset['id'] == 'full-asset-live' else (0, 128, 1)
+                for size, width in [('thumb', 640), ('large', 960)]:
+                    with self.subTest(asset=asset['id'], size=size):
+                        status, headers, body = fetch(size, address.fragment, index)
+                        self.assertEqual(status, 200)
+                        self.assertEqual(headers['Content-Type'], 'image/jpeg')
+                        self.assertEqual(headers['Cache-Control'], 'no-store')
+                        self.assertNotIn(b'private metadata', body)
+                        with Image.open(io.BytesIO(body)) as image:
+                            self.assertEqual(image.size, (width, width // 2))
+                            self.assertTrue(all(abs(a - b) < 5 for a, b in zip(image.getpixel((0, 0)), color)))
             item = max(session.assets[0]['resources'], key=lambda r: r['size'])
             (session.roots[0] / item['relative_path']).write_bytes(b'x' * item['size'])
             self.assertEqual(fetch('thumb', address.fragment)[0], 409)
             self.assertEqual(session.phase, 'stopped')
+
+    def test_missing_previews_block_http_selection(self):
+        from PIL import Image
+        png = io.BytesIO()
+        Image.new('RGB', (20, 20), 'blue').save(png, 'PNG')
+        for case, payload in [('absent', None), ('corrupt', b'not an image'), ('unsupported', png.getvalue())]:
+            fixture = ReviewFixture()
+            fixture.include_previews = case != 'absent'
+            fixture.preview_payload = payload
+            fixture.setUp()
+            try:
+                session = fixture.session()
+                session.save(0)  # Keep-all remains possible without a preview.
+                saved = session.current
+                with self.subTest(case=case), patch.object(socket, 'socket', SOCKET), \
+                        patch.object(socket, 'getaddrinfo', DNS), serve(session) as url:
+                    address = urlsplit(url)
+                    connection = HTTPConnection(address.hostname, address.port, timeout=5)
+                    try:
+                        connection.request('POST', '/api/draft', json.dumps({'revision': 0, 'selected': [session.assets[0]['id']]}),
+                                           {'Authorization': 'Bearer ' + address.fragment,
+                                            'Origin': 'http://' + address.netloc, 'Content-Type': 'application/json'})
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, 409)
+                        self.assertIn('decodable preview', json.loads(response.read())['error'])
+                    finally:
+                        connection.close()
+                    self.assertEqual(session.selected, ())
+                    self.assertEqual(session.current, saved)
+                    self.assertEqual(session.phase, 'reviewing')
+                    self.assertFalse(any((Path(p) / 'superseded.json').exists() for p in saved.data()['outputs']))
+                # A stale/legacy in-memory choice cannot bypass the save gate.
+                session.current = None
+                session.selected = (session.assets[0]['id'],)
+                with self.assertRaisesRegex(Blocked, 'decodable preview'):
+                    session.save(0)
+                session.draft(0, [])
+                session.save(1)
+                self.assertEqual(session.current.data()['count'], 0)
+            finally:
+                fixture.doCleanups()
 
 
 class EvidenceReviewTests(ReviewFixture):
@@ -93,7 +147,7 @@ class EvidenceReviewTests(ReviewFixture):
         self.assertEqual(data['selected'], selected)
         self.assertEqual(data['kept'], ['full-asset-live'])
         kept = next(a for a in data['assets'] if a['id'] == 'full-asset-live')
-        self.assertEqual(len(kept['resources']), 3)
+        self.assertEqual(len(kept['resources']), 5)
         self.assertEqual({r['resource_record_type'] for r in kept['resources']}, {'CPLAsset', 'CPLMaster'})
         self.assertEqual(saved['bytes'], sum(r['size'] for a in data['assets'] if a['id'] in selected for r in a['resources']))
         self.assertIsNone(saved['confirmation'])
@@ -250,7 +304,7 @@ class EvidenceReviewTests(ReviewFixture):
         with self.assertRaisesRegex(Blocked, 'another request'):
             session.save(0)
         self.paths[1].write_text('{}', encoding='utf-8')
-        with self.assertRaisesRegex(Blocked, 'verified and saved'):
+        with self.assertRaisesRegex(Blocked, 'Preview evidence changed'):
             session.save(1)
         self.assertEqual(session.phase, 'stopped')
         self.assertIsNone(session.state()['draft_digest'])
@@ -383,7 +437,7 @@ class EvidenceReviewTests(ReviewFixture):
                     return response.status, response.read().decode()
                 finally:
                     connection.close()
-            self.assertEqual(request('GET', '/api/preview/0/thumb')[0], 404)
+            self.assertEqual(request('GET', '/api/preview/99/thumb')[0], 404)
             status, html = request('GET', '/')
             self.assertEqual(status, 200)
             self.assertIn('REVIEW DRAFT', html)

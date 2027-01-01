@@ -225,7 +225,7 @@ class CloudPreparationTests(unittest.TestCase):
         summary = summaries[0]
         self.assertEqual(summary['scope'], 'bounded_review_preparation')
         self.assertEqual(summary['status'], 'review_prepared')
-        self.assertEqual((summary['media_gets'], summary['modification_requests']), (9, 0))
+        self.assertEqual((summary['media_gets'], summary['modification_requests']), (11, 0))
         self.assertTrue(summary['download_completed'])
         self.assertEqual(len(self.prepared.assets), 5)
         saved = Path(self.prepared.current.data()['outputs'][0]) / 'draft.json'
@@ -304,7 +304,7 @@ class CloudPreparationTests(unittest.TestCase):
                         patch.object(prep, 'open_new', side_effect=stage_file):
                     code, summaries, _, output = self.invoke(('y', 'y'), model_drives=case != 'topology')
                 self.assertEqual(code, 1, output)
-                self.assertEqual(len(self.fixture.gets), {'drift': 0, 'short': 1, 'staging': 9, 'topology': 9}[case])
+                self.assertEqual(len(self.fixture.gets), {'drift': 0, 'short': 1, 'staging': 11, 'topology': 11}[case])
                 self.assertIsNone(self.prepared)
                 self.assertEqual(summaries[0]['modification_requests'], 0)
                 self.assertNotEqual(summaries[0]['status'], 'review_prepared')
