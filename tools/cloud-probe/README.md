@@ -1,14 +1,12 @@
-# Read-only cloud probe
+# Cloud research tools
 
-A separate research helper, not an `iarchive` command. It reuses pinned icloudpd
-sign-in and streaming downloads. **Agree on the account, album and scope before
-any live run.** The `probe.py` scopes below never modify Photos records or enable
-removal. The separate [Favorite conflict helper](#favorite-conflict-experiment)
-requires its own approval for one metadata update.
+For ordinary archiving use the [Windows album helper](../../docs/workflows.md#archive-an-icloud-album-on-windows).
+These experiments require separate approval for each account, scope and action.
 
-The probe pins the importable icloudpd 1.36.2 wheel. The Windows launcher
-uses the locked probe environment. See the [sign-in investigation](../../docs/cloud-signin-handoff.md)
-for the HTTP 503 diagnosis and the limits of offline verification.
+`probe.py` reads Photos using the locked icloudpd 1.36.2 provider. The separate
+[Favorite experiment](#favorite-conflict-experiment) and
+[removal trials](../../docs/cloud-cleanup-trial.md) can **change iCloud**.
+See [Windows sign-in findings](../../docs/cloud-cleanup-trial.md#windows-sign-in).
 
 | Scope | Access |
 | --- | --- |
@@ -112,9 +110,35 @@ Live runs use `expectation_status: NOT PROVIDED`. Offline comparisons can check
 explicit expected fields; even `MATCHED OBSERVED FIELDS` proves metadata agreement
 only. Unrequested or unknown variants may remain undiscovered.
 
+## Check current iCloud metadata
+
+This optional read-only check requires separate account-access approval. From
+the checkout, use the pinned cloud environment and your exact album name:
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/preflight.py --read-only-cloud --draft /path/to/draft.json --album 'Your album name'
+```
+
+Answer `y` to **Run read-only check? [y/N]**, then enter any credentials in
+Terminal. This is the only confirmation. The helper checks the draft's account,
+private zone and album identity, rehashes both local copies and checks current
+metadata automatically. Each metadata snapshot uses two matching album passes,
+including kept items. Success prints **Check passed** and saves read-only receipts.
+
+The album is limited to 1,000 items. Each of the two metadata snapshots permits
+at most 50 queries. Requests start at least one second apart. Throttling,
+incomplete results or changed identities, tags or resources stop the run without
+retrying. To reuse a previously authenticated session, add
+`--reuse-session cloud-probe-RUN_NAME`.
+
+Private metadata and session files stay under `.smoke`; receipts stay beside
+the drafts. No media is downloaded or removed. Matching metadata does not prove
+complete cloud coverage, independent drives or protection against later edits.
+The archive CLI still cannot authenticate or remove cloud items.
+
 ## Download a captured test set
 
-This separate helper uses a completed [read-only metadata capture](../../docs/cloud-cleanup.md#check-current-icloud-metadata).
+This separate helper uses a completed [read-only metadata capture](#check-current-icloud-metadata).
 Prepare without account access:
 
 ```sh
@@ -143,11 +167,9 @@ coverage. This helper never modifies Photos or approves removal.
 
 ## Investigate a change feed
 
-This scope reads beyond an album. Agree on the account and entire private zone
-first; prefer a disposable account. Earlier album approval does not cover this scope.
-
-After separate approval, use the exact name and owner returned by library
-discovery. Replace both example values:
+**This reads an entire private zone across all record types.** Album approval
+does not cover it. Prefer a disposable account. After separate approval,
+use the exact zone and owner from library discovery.
 
 ```sh
 tools/cloud-probe/run-macos.command changes --zone-name 'approved-zone' --zone-owner 'returned-owner'
@@ -163,39 +185,34 @@ types. It drains an initial feed and one follow-up delta. Changes and tombstones
 remain separate observations; unknown types are preserved. Other returned record
 fields, including captions, locations, URLs and keys, are discarded.
 
-Both phases share limits: 100 pages, 10,000 records and 8 MiB of response bytes,
-with at most 100 records and 2 MiB per page. A 120-second budget is checked between
-reads; connection/read timeouts are 10/30 seconds. Redirects, transport retries,
-expired tokens, non-progressing tokens and incomplete responses stop the run.
-There is no automatic restart or chaining of batches.
+| Limit | Budget |
+| --- | --- |
+| Initial feed and delta combined | 100 pages, 10,000 records, 8 MiB, 120 seconds checked between reads |
+| Page | 100 records, 2 MiB |
+| Connection / read | 10 / 30 seconds |
+| Linked history | 20 runs including this one, 64 MiB of input reports |
 
-After separate approval, continue one batch from a run stopped by its page,
-record or time budget. Replace the example run name:
+Redirects, transport retries, expired or stalled tokens and incomplete responses
+stop the run. No automatic restart, polling or chaining.
+
+With separate approval, continue a batch stopped by its page, record or time
+budget. Keep every linked run.
 
 ```sh
 tools/cloud-probe/run-macos.command changes --continue-from cloud-probe-example
 ```
 
-The checkpoint supplies the zone. The probe validates all linked reports and
-tokens, then requires the same authenticated account and full discovered zone
-before record requests. Each batch uses fresh output and the same per-run limits.
-Once the initial feed ends, it starts or continues the follow-up delta.
-
-Keep every linked run. Missing, edited, unsafe or inconsistent history blocks
-continuation, as do throttled or otherwise failed source runs. History is bounded
-to 20 runs including the new batch and 64 MiB of input reports. Expired tokens
-never trigger a restart. Report hashes detect changes to earlier linked bytes;
-they do not authenticate the reports.
-
-After separate approval, request one new delta from a **completed** capture:
+For one new delta after a **completed** capture, use this instead.
 
 ```sh
 tools/cloud-probe/run-macos.command changes --since-run cloud-probe-completed
 ```
 
-This validates the completed reports, final token and linked history, then uses
-the same account, full zone, pacing and limits. It never repeats the initial
-traversal or polls automatically. Budget-stopped runs use `--continue-from`.
+Both commands validate linked reports, tokens, account and full zone. They
+use fresh output and the same limits. Missing, edited, unsafe or inconsistent
+history blocks continuation, as do throttled or failed runs. Hashes detect
+changes but cannot authenticate reports. A continuation completes the initial
+feed before the delta. A new delta never repeats the initial traversal.
 
 A controlled edit test uses fresh metadata for the disposable test album. After
 the baseline is confirmed, toggle Favorite on one item and run one approved delta.
@@ -384,7 +401,7 @@ records the soft-delete and manual-restoration result, including remaining gaps.
 ### Stale-tag soft-delete check
 
 For the separately approved deletion-race check, add `--stale-tag-delete --live`
-to the one-photo trial command above. Start with Favorite on. After the helper
+to the [JPEG trial command](../../docs/cloud-cleanup-trial.md#prepare-offline). Start with Favorite on. After the helper
 captures the asset tag, turn Favorite off and back on for that photo only, then
 answer `y` after it syncs. Each confirmation uses `[y/N]`; Enter cancels.
 The helper verifies the new tag and asks before sending at most

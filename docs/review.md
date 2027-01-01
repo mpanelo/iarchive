@@ -1,6 +1,6 @@
 # Browser review
 
-The [guided demo](workflows.md) starts review for you. For an existing archive,
+The [guided demo](workflows.md#try-the-demo) starts review for you. For an existing archive,
 use its cycle ID and state directory:
 
 ```powershell

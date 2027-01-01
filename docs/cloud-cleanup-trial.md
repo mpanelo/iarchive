@@ -5,6 +5,9 @@ The JPEG helper accepts only the synthetic photo bound to the upload experiment.
 Its macOS trial completed; see the [recorded result](#recorded-result).
 Each live run requires separate approval.
 
+For the separate Windows launcher, see the [Windows removal trial](#windows-removal-trial)
+and [sign-in findings](#windows-sign-in).
+
 ## Prepare offline
 
 Use the evidence path and five-item baseline supplied for the approved test.
@@ -212,3 +215,44 @@ Restored bytes are verified for the tested JPEG, Live Photo, video and edited ph
 protection, complete cloud/resource coverage, relationship ownership, independent
 physical backups and reclaimed space remain **NOT VERIFIED**. These results do
 not enable archive cleanup.
+
+## Windows removal trial
+
+The operator reported five disposable items and 21 resources (21,952,452 bytes).
+Preparation ended without removal. All five cards listed JPEG previews, but
+generated filenames made the original gallery hard to use.
+
+The operator reported that fresh local checks passed on two OS-verified
+physical drives after both Windows disk numbers changed. One of five items
+was selected. Inspection showed one removal request and an accepted reply.
+The automated run stopped during the post-check. No verified original
+post-check was saved. The operator saw four items in the album and the
+selected item in Recently Deleted.
+
+Later read-only recovery found the deletion flag set, matching recorded
+resources and different asset and master tags. Recovery did not check album
+membership. The previous verifier required the master tag to stay unchanged.
+That could explain the stop, but the original failed condition is unknown.
+The four remaining items' metadata and manual restoration were not confirmed.
+Preserve the stopped outcome and never repeat the request.
+
+The revised [post-check rules](architecture.md#removal-post-checks)
+have synthetic coverage in `tools/cloud-probe/test_cloud_workflow.py`.
+They have not been validated by another live removal.
+
+## Windows sign-in
+
+Windows preparation initially stopped before sign-in completed. The first
+two runs recorded a pause without a status or retry interval. A synthetic
+HTTP 200 response with a null retry hint reproduced a false pause. The
+guard now ignores null hints and still stops on HTTP 429 or 503.
+
+A later run returned HTTP 503 during sign-in initiation. The pinned
+[icloudpd 1.36.2 release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/releases/tag/v1.36.2)
+adds the missing `X-Apple-Frame-Id` header. A subsequent run reached
+sign-in completion and returned HTTP 401 with Apple code -20101.
+
+Browser sign-in succeeded. A local password comparison failed after
+terminal paste. After switching to a native Windows dialog, the user
+confirmed both a match and successful sign-in. The exact cause of the
+earlier mismatch remains unknown.

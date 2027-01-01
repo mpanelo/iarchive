@@ -3,16 +3,19 @@
 [![Checks](https://github.com/mpanelo/iarchive/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mpanelo/iarchive/actions/workflows/ci.yml)
 [MIT license](LICENSE)
 
-Inventory, copy and verify photo archives. Review duplicate and dark-photo
-candidates in a local browser gallery.
+Archive an iCloud Photos album to two physical drives on Windows, or verify
+and review photos already on disk on Windows and macOS.
 
 > [!WARNING]
-> **Active development — experimental software.** Commands and data formats may
-> change. Start with the [synthetic walkthrough](docs/workflows.md).
+> **Active development.** The Windows album downloader is experimental.
+> Start with disposable photos. Verified copies cover the files downloaded,
+> not your entire library or pending iPhone uploads.
 
-iarchive works with files already on disk, including iCloud Photos downloads.
-Inventory, analysis and browser review leave media unchanged. Images are
-processed locally, with no uploads or telemetry.
+## Get started
+
+- [Archive an iCloud album](docs/workflows.md#archive-an-icloud-album-on-windows) with the Windows helper. Nothing is removed from iCloud.
+- [Use existing files](docs/workflows.md#use-existing-files) to inventory, copy and verify an archive.
+- [Try the demo](docs/workflows.md#try-the-demo) with generated photos and no Apple sign-in.
 
 ## Features
 
@@ -22,26 +25,9 @@ processed locally, with no uploads or telemetry.
 - Resumable scans and JSONL inventory exports.
 - Raw copying without overwriting conflicts, deep verification and recovery bundles.
 
-Confirmed quarantine and restore preserve primary bytes and leave secondary media
-untouched. Unknown relationships block moves. Cloud downloads and deletion are
-unavailable in the CLI.
-Local byte verification does not prove complete iCloud coverage.
-
-## Get started
-
-Clone in a writable folder outside your photo archive:
-
-```sh
-git clone https://github.com/mpanelo/iarchive.git
-cd iarchive
-```
-
-Follow the **[guided walkthrough](docs/workflows.md)** for Windows or macOS.
-The demo creates synthetic images and walks through scanning, copying, browser
-review and verification.
-
-Windows setup installs missing prerequisites. macOS needs Rust/Cargo and
-[uv](https://docs.astral.sh/uv/). Initial setup needs internet access.
+Inventory and review leave files unchanged. Confirmed quarantine moves files
+on the primary drive only and supports restore. The local CLI has no cloud
+access. Image analysis runs locally without uploads or telemetry.
 
 ## Documentation
 

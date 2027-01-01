@@ -12,7 +12,8 @@
   successful image analysis, and fresh verification of the entire raw backup.
   Unknown or unassigned variants block moves. Restore never overwrites conflicts.
 - The `iarchive` executable cannot authenticate, download or remove cloud items.
-  Its separate Windows cleanup helper requires fresh physical-drive verification
+  The [Windows album helper](workflows.md#archive-an-icloud-album-on-windows) downloads without changing iCloud.
+  The separate cleanup trial requires fresh physical-drive verification
   and explicit sign-in and removal confirmations. It never purges. There is no
   telemetry or media upload.
 
@@ -28,7 +29,7 @@ Local bytes, physical-drive independence and cloud coverage are separate results
 Two copies on one disk are not independent backups. Nothing here proves completed
 iPhone uploads, complete iCloud coverage or offsite protection.
 
-The separate [cleanup rehearsal](cloud-cleanup.md#rehearse-a-saved-selection)
+The separate [cleanup rehearsal](../tools/cloud-prototype/README.md#rehearse-a-saved-selection)
 uses an in-memory cloud model. Its default drive topology is simulated; the
 optional OS check must prove distinct physical drives. Saved receipts never
 authorize cloud removal. iCloud accepted a stale-tag soft-delete in a disposable
@@ -36,7 +37,7 @@ trial: a final metadata read cannot prevent an edit immediately before deletion.
 
 ## Browser and privacy
 
-Review listens only on `127.0.0.1`. It requires a session token and checks Host
+Local archive review listens only on `127.0.0.1`. It requires a session token and checks Host
 and Origin. It serves allowlisted cached JPEGs, never originals or arbitrary
 paths. Filenames are rendered as text. Requests and preview sizes are bounded;
 links, reparse points and paths outside the cache are refused.

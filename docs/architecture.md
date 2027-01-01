@@ -172,6 +172,35 @@ Connected development checks use synthetic files, modeled OS topology and mocked
 HTTP. Actual cloud access requires separate approval; the read-only preflight
 authentication context is not used for writes.
 
+### Removal post-checks
+
+Before removal, both asset and master change tags must match the review.
+After an accepted reply, both tags may change if the lookup confirms deletion,
+the same asset and master, and unchanged recorded resources. The remaining
+album must still match the expected items and metadata. Rejected items must
+remain undeleted with unchanged tags. An unknown reply stays unresolved
+even if a later lookup shows deletion.
+
+Failed checks retain validated target and album observations as incomplete.
+Reports distinguish lookup failures, changed resources, missing deletion flags,
+rejected target changes, album read or comparison failures and publication
+failures. Older reports may only identify the stage. Recovery checks targets
+only and cannot reconstruct the original album check.
+
+### Sign-in diagnostics
+
+Share only these fields from the private session summary. Keep the file local.
+
+| Fields | Meaning |
+| --- | --- |
+| `session_reused`, `session_expires_at` | Reuse and fixed UTC expiry. |
+| `authentication_stage`, `request_stage` | Sign-in step and last request. |
+| `two_factor_requested` | Null means unknown. A request does not prove code delivery. |
+| `request_blocked` | Local scope, TLS or redirect refusal. |
+| `apple_error_code` | Recognized negative service code, if present. |
+| `http_status`, `error_category` | 429 means rate limited, 503 unavailable. HTTP 200 can still carry a pause code or retry hint. |
+| `retry_after_seconds` | Null means no usable delay. |
+
 ## Limits
 
 - Doctor checks availability and tool readiness, not physical independence or

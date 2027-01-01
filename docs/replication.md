@@ -50,7 +50,7 @@ stay stable during the run. Fresh reports record the current numbers while
 the original SQLite binding stays unchanged. Copy and quarantine checks
 still require exact identities.
 
-Use [Windows two-drive tests](windows-two-drive-test.md) to check synthetic copies
+Use [Windows two-drive tests](windows-testing.md#two-drive-tests) to check synthetic copies
 across physical drives. Physical USB disconnect/reconnect remains untested.
 
 ## Conflicts and interruptions

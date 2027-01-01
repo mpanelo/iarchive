@@ -1,70 +1,15 @@
-# iarchive walkthrough
+# iarchive workflows
 
-Run from the checkout. Start with the demo, then use the commands below for an
-existing archive.
-
-## Windows demo
-
-Allow scripts in this session, run setup, then start the guided demo:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-.\scripts\windows\setup.ps1
-.\scripts\windows\demo.ps1
-```
-
-The policy lasts only for this PowerShell session. Repeat the policy command in
-each new window or tab. If setup installs tools, open a fresh terminal before
-starting the demo.
-See [Windows setup](windows-testing.md) for installer details and automated tests.
-
-## macOS demo
-
-With Rust/Cargo and uv installed:
-
-```sh
-export CARGO_HOME="$PWD/.cargo-home"
-export UV_CACHE_DIR="$PWD/.uv-cache"
-uv sync --locked --project image-worker --group dev --python 3.12
-uv run --locked --project image-worker python scripts/setup_metadata.py
-cargo build --release --locked
-sh scripts/demo.sh
-```
-
-## What the demo does
-
-The script creates fresh synthetic images and separate media, state and report
-folders under `.smoke/workflow-<id>`. It prints that path and retains all results.
-It stops on a failed command.
-
-```text
-doctor
-init
-import
-index
-audit
-report
-export-manifest
-replicate --dry-run
-Confirm the copy
-replicate
-review
-Ctrl+C to finish review
-verify --deep
-status
-```
-
-Check the replication preview and answer `y` to copy. Open the gallery's printed
-URL, save your notes, then press **Ctrl+C** in the terminal. The script waits for
-the gallery to stop before verifying. Ctrl+C elsewhere cancels the demo.
-
-Both copies are on one volume. This demo verifies local bytes; physical backup
-independence and cloud coverage remain **NOT VERIFIED**.
+- [Archive an iCloud album on Windows](#archive-an-icloud-album-on-windows)
+- [Use existing files on Windows or macOS](#use-existing-files)
+- [Try the demo with generated photos](#try-the-demo)
 
 ## Archive an iCloud album on Windows
 
-After [setup](windows-testing.md), connect two physical drives and start with
-a small album:
+**Experimental. Use a small disposable album for the first Windows trial.**
+This downloads one album and leaves iCloud unchanged. Run [Windows setup](windows-testing.md)
+first. We recommend the [two-drive tests](windows-testing.md#two-drive-tests)
+before using real photos. Connect both physical drives and run from the checkout.
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
@@ -76,35 +21,44 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
    dialog. Follow any verification-code prompts in Terminal.
 3. Check the downloaded file count and bytes. Answer `y` to copy and deep-verify.
 
-Run one archive at a time and keep other programs from writing to these cycle
-folders. Later changes require fresh verification.
+Keep other programs from writing to the archive. Wait for confirmation that
+both copies passed fresh verification on separate physical drives. This covers
+downloaded bytes only. It cannot prove every variant was available, all iPhone
+uploads finished or the whole library was backed up.
 
-This copies the named album from your personal library (`PrimarySync`), not the
-whole library. Use `-Library` to select another known library name. Requests start
-at least one second apart; a server-requested pause stops the download.
+### If the run stops
 
-Each run creates a new `iarchive-archives\archive-<id>` folder on both drives.
-Finished media is in `media`; incomplete downloads stay outside it in `downloads`.
-Earlier cycles are untouched. The downloader requests originals, available edited
-and alternative images, original Live Photo motion and videos, without converting
-or changing their metadata. Edited Live Photo motion and edit recipes are not
-established by this workflow. The pilot stops at 100,000 downloaded files.
+- **During download** — Keep the unfinished files and start the script again
+  for a fresh cycle. An incomplete download cannot resume.
+- **After download** — Use the printed **Resume** command from the same checkout
+  to copy or reverify without signing in again.
 
-If copying or verification stops, use the **Resume** command printed in Terminal.
-Keep the same checkout and run directory. Completed downloads resume locally
-without signing in. An interrupted download needs a fresh cycle; keep its files
-and start the script again. Keep the checkout's
-`.smoke\archive-<id>` run private: it may contain account/session evidence,
-especially after a crash. New downloads use isolated sign-in sessions.
+Each run creates `iarchive-archives\archive-<id>` on each drive. Look in `media`
+for finished files. Partial downloads stay in `downloads`. Keep both drive folders
+and the private `.smoke\archive-<id>` folder. A crash may leave session data there.
 
-Success verifies the downloaded bytes on both physical drives. It does not prove
-complete cloud coverage, every possible variant or finished iPhone uploads.
-Nothing is removed from iCloud or synced devices. This workflow still needs a
-controlled Windows trial; begin with disposable media.
+<details>
+<summary>Download scope and limits</summary>
 
-## Existing Windows archives
+The default library is `PrimarySync`. Use `-Library` for another known library.
+Each new download uses an isolated session. Requests start at least one second
+apart and stop on a server pause. The pilot allows up to 100,000 downloaded files.
 
-These examples use an existing source on D: and a replica on E:. Change the paths
+The helper requests originals, available edited and alternative images,
+original Live Photo motion and videos without conversion or metadata edits.
+Edited motion and edit recipes remain unverified.
+
+</details>
+
+## Use existing files
+
+After [Windows setup](windows-testing.md), run from the checkout. On macOS,
+follow the [build steps](#macos) through `cargo build`, then use
+`./target/release/iarchive` and your volume paths. macOS requires
+`--allow-unverified-devices` for replication and deep verification because
+it cannot prove physical-drive independence.
+
+The examples use a source on D: and a replica on E:. Change the paths
 and cycle ID to match your archive. Keep state and artifacts outside media. Pause
 any downloaders or other programs writing to these folders.
 
@@ -144,13 +98,8 @@ then run:
 .\target\release\iarchive.exe status --cycle archive-2026-10-13
 ```
 
-For two physical Windows drives, require
+On Windows, require
 `independent_physical_drives: VERIFIED BY OS TOPOLOGY`. Stop if that check fails.
-Use the [two-drive tests](windows-two-drive-test.md) before trusting real archives.
-
-On macOS, use the same command options with `./target/release/iarchive` and your
-volume paths. Replication and deep verification need `--allow-unverified-devices`;
-macOS currently cannot prove physical-drive independence.
 
 ## Optional quarantine and restore
 
@@ -173,29 +122,24 @@ quarantine ID when restoring:
 Quarantine keeps the files on the primary drive, beside the media tree, and
 retains an immutable `plan.json`. The secondary originals stay untouched. Unknown
 metadata or unassigned variants block moves; similar names never prove a group.
-Use the [two-drive checks](windows-two-drive-test.md) with synthetic files first.
+Use the [two-drive checks](windows-testing.md#two-drive-tests) with synthetic files first.
 
 List cycles with `iarchive cycles`. The gallery's cycle selector changes which
 saved archive you review; it does not rescan its media.
 
-## Review cloud archive evidence
-
-Follow the [cloud review workflow](cloud-cleanup.md) to reconcile downloaded
-resources, save your selection and rehearse one cleanup request offline.
-Its separate Windows launcher supports controlled cleanup trials after physical
-backup checks. The `iarchive` executable has no cloud removal command.
-
 ## Later downloads
 
-Download into a separate folder and use a new cycle ID. Import and audit it with
-the same app state to compare it with earlier archives. Earlier folders stay as
+For `archive.ps1`, follow [If the run stops](#if-the-run-stops).
+
+With an external downloader, use a separate folder and a new cycle ID.
+Import and audit it with the same app state to compare it with earlier archives. Earlier folders stay as
 they are; similarity review can use their saved analysis while they are offline.
 
-If a download stops, finish it with your downloader, pause the downloader, then
+If that download stops, finish it with your downloader, pause the downloader, then
 rerun `audit` for that cycle. Completed files reuse cached analysis. A `.partial`
 file still present or a missing original keeps the inventory incomplete.
 
-## Results and reruns
+## Local CLI results and reruns
 
 - A successful copy or deep check reports `complete: true` and
   `local_replica: LOCAL BYTES VERIFIED`.
@@ -203,8 +147,70 @@ file still present or a missing original keeps the inventory incomplete.
 - `status` shows saved state, not a fresh byte check.
 - Inspect any error or incomplete result before continuing. See
   [exit codes](CLI.md#exit-codes) for details.
-- After interruption, reconnect the drive and rerun the same copy command.
+- If `replicate` stops, reconnect the drive and rerun the same copy command.
 - A new index or audit invalidates saved verification and current review decisions.
 - Use a new cycle for an intentionally changed snapshot and a fresh export filename.
 
 [CLI options](CLI.md) · [Review controls](review.md) · [Recovery](replication.md#results-and-recovery) · [Safety](safety.md)
+
+## Try the demo
+
+### Windows
+
+Complete [Windows setup](windows-testing.md#2-set-up), then run from the checkout.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\scripts\windows\demo.ps1
+```
+
+### macOS
+
+With Rust/Cargo and [uv](https://docs.astral.sh/uv/) installed, clone outside
+your archive. If you already have a checkout, open it and skip the first two commands.
+
+```sh
+git clone https://github.com/mpanelo/iarchive.git
+cd iarchive
+export CARGO_HOME="$PWD/.cargo-home"
+export UV_CACHE_DIR="$PWD/.uv-cache"
+uv sync --locked --project image-worker --group dev --python 3.12
+uv run --locked --project image-worker python scripts/setup_metadata.py
+cargo build --release --locked
+sh scripts/demo.sh
+```
+
+### What the demo does
+
+The script creates fresh synthetic images and separate media, state and report
+folders under `.smoke/workflow-<id>`. It prints that path and retains all results.
+It stops on a failed command.
+
+```text
+doctor
+init
+import
+index
+audit
+report
+export-manifest
+--dry-run replicate
+Confirm the copy
+replicate
+review
+Ctrl+C to finish review
+verify --deep
+status
+```
+
+Check the replication preview and answer `y` to copy. Open the gallery's printed
+URL, save your notes, then press **Ctrl+C** in the terminal. The script waits for
+the gallery to stop before verifying. Ctrl+C elsewhere cancels the demo.
+
+Both copies are on one volume. This demo verifies local bytes; physical backup
+independence and cloud coverage remain **NOT VERIFIED**.
+
+## Separate cleanup research
+
+The [Windows cleanup trial](cloud-cleanup.md) uses its own disposable album,
+copies and selection. Neither the archive helper nor local review authorizes removal.

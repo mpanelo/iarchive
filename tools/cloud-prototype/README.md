@@ -111,6 +111,92 @@ Cloud evidence remains recorded only; coverage and removal approval stay
 unverified. Files can change after verification. Exit 1 also covers failed or
 interrupted local verification. Keep the JSON output private.
 
+## Review matched archive items
+
+These separate research commands use the locked probe environment for JPEG
+support. For the guided trial use the [Windows launcher](../../docs/cloud-cleanup.md).
+Save [fresh reconciliation](#verify-current-copies) output as
+`reconciliation-private.json` and reuse the same report and manifest.
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/prepare_review.py --reconciliation reconciliation-private.json --resource-report resource-report-private.json --download-manifest download-manifest-private.json
+```
+
+Follow [Choose and save](../../docs/cloud-cleanup.md#choose-and-save).
+The server verifies preview hashes and serves resized JPEGs without source
+metadata. Saved HTML contains no photos. Drafts under `reviews` in all three
+bundles have SHA-256 digests, not signatures. Reopen any valid copy with the
+printed command.
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/prepare_review.py --resume /path/to/draft.json
+```
+
+### Rehearse read-only checks
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/preflight.py --simulate --draft /path/to/draft.json
+```
+
+Answer `y` to rehash both copies and check the draft's in-memory model twice.
+Enter cancels. This cannot prove cloud coverage or drive independence.
+
+Plans, check records and receipts are saved under `preflight` beside all three
+draft copies. The full plan digest stays in these files. A valid receipt requires
+matching `receipt.json` and `complete.json` in every location. Changed evidence,
+expired checks, partial saves or failed reads stop the check. Start a new check
+after a failure. These receipts never authorize removal.
+
+A separate [live metadata check](../cloud-probe/README.md#check-current-icloud-metadata)
+requires explicit account approval.
+
+## Rehearse a saved selection
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/supervised.py --simulate --draft /path/to/draft.json
+```
+
+Check the counts and answer `y` within two minutes. Enter cancels. Preflight
+rehashes both copies. Changed evidence or selection blocks the attempt.
+One mock request covers up to 100 selected items. This is a simulation limit.
+Lost replies, unexpected records and failed post-checks stay unknown.
+
+Drive independence defaults to **SIMULATED; NOT VERIFIED**. To require fresh
+Windows topology and deep verification, add `--iarchive` with your executable.
+The provider stays offline.
+
+```powershell
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/supervised.py --simulate --draft 'D:\iarchive-artifacts\draft.json' --iarchive '.\target\release\iarchive.exe'
+```
+
+Intent must reach all three journals under `cleanup` before the request.
+Inspect the printed directory without resuming.
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/supervised.py --inspect /path/to/cleanup/run
+```
+
+Starting the request marks every draft copy so rerunning the same draft is
+refused, including after a restart. Incomplete records remain unresolved.
+Inspection never retries, restores or approves a live operation.
+
+## Synthetic gallery demo
+
+```sh
+uv run --locked --project tools/cloud-probe --python 3.12 python tools/cloud-cleanup/cleanup.py --simulate
+```
+
+This older offline demo creates synthetic media on one filesystem. Open the
+printed link, uncheck items to keep and choose **Save selection** or
+**Continue to confirmation**. Use **Copy confirmation** and paste into Terminal.
+Blank input cancels. Omit `--simulate` for a saved read-only preview.
+
+Edits invalidate confirmation immediately. Saving rehashes the copies and
+retains immutable revisions. Inspect the plan and numbered journal in `state`,
+`replica-a/cleanup` and `replica-b/cleanup`. Partial journals and started plans
+cannot be rerun. Unlike the atomic prototype, this demo models an accepted
+race. A failed post-check stops later targets but cannot undo the request.
+
 ## What remains unproved
 
 **Passing this mock does not establish safe iCloud removal.** Its inventories,

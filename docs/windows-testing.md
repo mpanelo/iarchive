@@ -3,7 +3,9 @@
 Use Windows 11 x64, including Home, with PowerShell 5.1 or 7. Run from a regular
 terminal. You need Git and internet access for initial setup.
 
-The scripts use generated files, never your photo archive.
+[Set up](#2-set-up) to run [iarchive](workflows.md). To test, choose
+[local checks](#3-test-locally) or [two-drive tests](#two-drive-tests).
+Tests use generated files and leave your photo archive untouched.
 
 ## 1. Clone
 
@@ -14,8 +16,8 @@ git clone https://github.com/mpanelo/iarchive.git
 cd iarchive
 ```
 
-Already cloned? Open that checkout instead. Keep it outside archives and synced
-folders.
+Already cloned? Open that checkout instead. To update before testing, run
+`git pull --ff-only`. Keep the checkout outside archives and synced folders.
 
 ## 2. Set up
 
@@ -52,9 +54,14 @@ non-overwriting replication, recovery bundles and expected failures.
 Stop and read the error if a command fails. Missing optional ffprobe or icloudpd
 is fine; the image worker is required.
 
-## 4. Test external drives
+## Two-drive tests
 
-Replace `D:` and `E:` with your drive letters:
+After setup, keep both physical drives connected. Replace `D:` and `E:` with
+your letters. Run each command separately and stop on failure. The first
+command includes the local checks. Wait for `PASS` and confirm
+`automated_checks: PASSED` in its summary.
+
+### 1. Test each drive
 
 ```powershell
 .\scripts\windows\test.ps1 -ExternalDrives 'D:', 'E:'
@@ -64,8 +71,61 @@ This writes fresh test files under `iarchive-sandbox\run-<id>` on each selected
 drive. Existing archives are untouched. An existing sandbox without the ownership
 marker is refused. Files are retained after the test.
 
-The copies in this test stay on each source volume. For copying between two
-physical drives, follow [two-drive tests](windows-two-drive-test.md).
+This checks each volume separately. Continue below to test copying between drives.
+
+### 2. Copy and recover
+
+```powershell
+.\scripts\windows\test-two-drives.ps1 -PrimaryDrive 'D:' -SecondaryDrive 'E:'
+```
+
+This checks copying, reruns, hashes, both backup recoveries, corruption, missing
+files and an unavailable folder. It requires Windows to report distinct physical
+disks. On exFAT, a restored folder may get a new identity; the script checks the
+old cycle's refusal, then verifies the unchanged files in a fresh state directory.
+The summary's `final_state` points to the state used for final verification.
+
+Wait for `PASS`.
+
+### 3. Interrupt and resume
+
+```powershell
+.\scripts\windows\test-two-drive-interruption.ps1 -PrimaryDrive 'D:' -SecondaryDrive 'E:'
+```
+
+This stops its own copy process while a generated 512 MiB file is incomplete,
+then resumes and verifies the copy. The old partial must stay unchanged outside
+media. It does not test unplugging a drive.
+
+If no incomplete partial is caught, repeat this step with a larger file:
+
+```powershell
+.\scripts\windows\test-two-drive-interruption.ps1 -PrimaryDrive 'D:' -SecondaryDrive 'E:' -InterruptionMiB 1024
+```
+
+Sizes from 64–2048 MiB are supported. Retries use fresh folders; keep the results
+of other passing steps. A completed copy does not prove interruption or resume.
+
+### 4. Review, quarantine and restore
+
+```powershell
+.\scripts\windows\test-review-two-drives.ps1 -PrimaryDrive 'D:' -SecondaryDrive 'E:'
+```
+
+This uses five generated files. It proves their metadata groups, flags two images,
+quarantines four associated files, verifies both copies, then restores the
+original paths, hashes and timestamps. The secondary media must stay unchanged.
+It also resumes a simulated download in a second cycle, checks cache reuse and
+cross-cycle matches, and copies it without changing the earlier archive.
+Wait for `PASS` and `download_recovery: PASSED` in the summary.
+
+### 5. Keep the results
+
+Keep all printed summaries, their `reports` folders and both drive-run folders.
+Check every summary for `passed: true`. The interruption summary must also
+show `interruption.status: PASSED`. Leave the test folders in place.
+
+## Results and storage
 
 If full checks already passed for this code, use the existing build for smoke
 checks only:
@@ -77,9 +137,7 @@ checks only:
 The summary then marks automated checks as skipped. Rerun full checks after code
 changes.
 
-## Results and storage
-
-A successful run prints `PASS` and its `summary.json` path. Require
+A successful `test.ps1` run prints `PASS` and its `summary.json` path. Require
 `passed: true` and `automated_checks: PASSED` for a full run.
 
 ```text
@@ -115,7 +173,10 @@ Fix the reported installer error, open a fresh terminal, and rerun setup.
 Installed compatible tools will be reused. WinGet comes from
 [App Installer](https://learn.microsoft.com/en-us/windows/package-manager/winget/).
 
-For manual installation, run only what you need:
+<details>
+<summary>Manual WinGet commands</summary>
+
+Run only what you need.
 
 ```powershell
 winget install --exact --id Microsoft.VisualStudio.2022.BuildTools --source winget --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --norestart"
@@ -137,5 +198,7 @@ winget upgrade --exact --id astral-sh.uv --source winget
 
 These installers can change Windows outside the checkout.
 [Rust prerequisites](https://rust-lang.github.io/rustup/installation/windows-msvc.html) · [uv installation](https://docs.astral.sh/uv/getting-started/installation/)
+
+</details>
 
 Continue with the [full workflow](workflows.md) to use the CLI yourself.
