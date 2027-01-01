@@ -14,7 +14,7 @@ VERSION = "13.59"
 DOWNLOADS = {
     "posix": ("https://codeload.github.com/exiftool/exiftool/tar.gz/refs/tags/13.59",
               "87d3317882fdae9cb4dcfe57a96a378d0132ffc02c731315bf128b19ddcf7aac"),
-    "nt": ("https://downloads.sourceforge.net/project/exiftool/exiftool-13.59_64.zip",
+    "nt": ("https://exiftool.org/old_versions/exiftool-13.59_64.zip",
            "44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec"),
 }
 

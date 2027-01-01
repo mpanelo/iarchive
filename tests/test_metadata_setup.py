@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -42,6 +43,21 @@ class MetadataSetupTests(unittest.TestCase):
             setup.unpack(archive, target, "nt")
             self.assertEqual((target / "exiftool.exe").read_bytes(), b"synthetic executable")
             self.assertTrue((target / "exiftool_files/perl.exe").is_file())
+
+    def test_failed_download_leaves_no_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            tools = root / (".windows-sandbox" if os.name == "nt" else ".tools")
+            missing = HTTPError("https://example.invalid/tool", 404, "Not Found", {}, None)
+            with patch.object(setup, "ROOT", root), patch.object(
+                setup.urllib.request, "urlopen", side_effect=[missing, io.BytesIO(b"corrupt")]
+            ):
+                with self.assertRaisesRegex(HTTPError, "404"):
+                    setup.setup()
+                self.assertEqual(list(tools.iterdir()), [])
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    setup.setup()
+                self.assertEqual(list(tools.iterdir()), [])
 
     def test_setup_reuses_completed_download(self):
         with tempfile.TemporaryDirectory() as temporary:
