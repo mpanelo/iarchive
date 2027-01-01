@@ -1,5 +1,26 @@
 # Architecture
 
+## Archive-only launcher
+
+`scripts/windows/archive.ps1` runs `tools/cloud-archive` separately from the Rust
+CLI and cleanup transport. It uses the locked icloudpd provider for one named
+album. Fixed arguments request originals, available adjusted/alternative images,
+original Live Photo motion and videos. There is no whole-library mode yet.
+
+The wrapper rejects Photos modification endpoints, redirects and throttling,
+spaces request starts by one second, and isolates sign-in in temporary private
+storage. It binds destination paths to full observed IDs to detect filename
+collisions. Warnings, failed assets, partial streams and extra staging files
+prevent a download receipt. No source metadata editing or local pruning is enabled.
+
+Only a completed, hashed download can publish into a fresh cycle's `media`
+directory. Failed downloads remain outside media and require a new cycle.
+Completed downloads can resume local publication/copying without authentication.
+Native replication and a new deep verification remain authoritative for local
+bytes and OS topology. Plans, download evidence and native recovery bundles are
+retained outside media on both drives. Cloud/resource completeness and completed
+phone uploads remain unverified; these records never authorize cleanup.
+
 ## Components
 
 | Component | Responsibility |

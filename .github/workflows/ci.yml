@@ -63,6 +63,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/windows/tests/cloud-cleanup.Tests.ps1
+      - name: Test archive launcher without account access
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows/tests/archive.Tests.ps1
+      - name: Test archive launcher in Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/windows/tests/archive.Tests.ps1
       - name: Test replica acceptance workflow
         if: runner.os == 'Windows'
         shell: pwsh

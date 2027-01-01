@@ -61,6 +61,47 @@ the gallery to stop before verifying. Ctrl+C elsewhere cancels the demo.
 Both copies are on one volume. This demo verifies local bytes; physical backup
 independence and cloud coverage remain **NOT VERIFIED**.
 
+## Archive an iCloud album on Windows
+
+After [setup](windows-testing.md), connect two physical drives and start with
+a small album:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\scripts\windows\archive.ps1
+```
+
+1. Choose the primary and secondary drive letters and enter the exact album name.
+2. Answer `y` to download. Enter your Apple Account email and use the password
+   dialog. Follow any verification-code prompts in Terminal.
+3. Check the downloaded file count and bytes. Answer `y` to copy and deep-verify.
+
+Run one archive at a time and keep other programs from writing to these cycle
+folders. Later changes require fresh verification.
+
+This copies the named album from your personal library (`PrimarySync`), not the
+whole library. Use `-Library` to select another known library name. Requests start
+at least one second apart; a server-requested pause stops the download.
+
+Each run creates a new `iarchive-archives\archive-<id>` folder on both drives.
+Finished media is in `media`; incomplete downloads stay outside it in `downloads`.
+Earlier cycles are untouched. The downloader requests originals, available edited
+and alternative images, original Live Photo motion and videos, without converting
+or changing their metadata. Edited Live Photo motion and edit recipes are not
+established by this workflow. The pilot stops at 100,000 downloaded files.
+
+If copying or verification stops, use the **Resume** command printed in Terminal.
+Keep the same checkout and run directory. Completed downloads resume locally
+without signing in. An interrupted download needs a fresh cycle; keep its files
+and start the script again. Keep the checkout's
+`.smoke\archive-<id>` run private: it may contain account/session evidence,
+especially after a crash. New downloads use isolated sign-in sessions.
+
+Success verifies the downloaded bytes on both physical drives. It does not prove
+complete cloud coverage, every possible variant or finished iPhone uploads.
+Nothing is removed from iCloud or synced devices. This workflow still needs a
+controlled Windows trial; begin with disposable media.
+
 ## Existing Windows archives
 
 These examples use an existing source on D: and a replica on E:. Change the paths
