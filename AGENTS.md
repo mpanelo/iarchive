@@ -21,6 +21,10 @@ The executable is `iarchive`. Read local planning instructions before changing s
 
 ## Shared components
 
+- Review [ADR 0001](docs/decisions/0001-multi-repository-backups.md) before
+  changing repository storage, replication or recovery. It is a proposal.
+  Preserve current safeguards pending approval. A verified NAS copy alone
+  cannot establish physical independence.
 - Follow [component boundaries](docs/architecture.md#component-boundaries).
   Rust verifies archives, Python integrates cloud providers, and PowerShell
   launches Windows workflows.
