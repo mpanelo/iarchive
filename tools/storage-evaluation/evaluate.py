@@ -1,4 +1,5 @@
 """Bounded synthetic experiment. No user-supplied paths or cloud access."""
+import argparse
 from collections import defaultdict
 from hashlib import sha256
 import json
@@ -10,6 +11,7 @@ import shutil
 import tempfile
 from time import perf_counter
 
+import handoff
 from engines import Plain, Restic, Rustic
 from setup import restic
 
@@ -134,40 +136,58 @@ def fixture(path):
     (path / "fixture").write_text("synthetic-only")
 
 
-def evaluate(engine, expected):
+def create(engine, expected, src, isolated, export):
+    fixture(src)
+    for name in ("primary", "secondary"):
+        if engine != Plain:
+            key = secrets.token_hex(24)
+            if export and name == "secondary":
+                key = handoff.password(handoff.HOST, engine.name)
+            (src / (name + ".key")).write_text(key)
+        engine(src, name).init()
+    writer = engine(src, "primary")
+    locations = {}
+    for generation, rows in expected.items():
+        sample = put_snapshot(writer, generation, rows, locations)
+        require(sample["new_objects"] == {1: 90, 2: 1, 3: 0}[generation], "unexpected staging")
+        print(engine.name, json.dumps(sample), flush=True)
+    (src / "secondary").rename(isolated / "secondary")
+    if engine != Plain:
+        (src / "secondary.key").rename(isolated / "secondary.key")
+
+
+def evaluate(engine, expected, *, export=False, source=None):
     with tempfile.TemporaryDirectory(prefix="ia study ") as directory:
         base = Path(directory).resolve()
         src, isolated = base / "origin", base / "recovery"
-        fixture(src)
         fixture(isolated)
-        for name in ("primary", "secondary"):
+        secondary = isolated / "secondary"
+        if source:
+            handoff.transfer(handoff.BUNDLE / engine.name, secondary, engine.name)
             if engine != Plain:
-                (src / (name + ".key")).write_text(secrets.token_hex(24))
-            engine(src, name).init()
-        writer = engine(src, "primary")
-        locations = {}
-        for generation, rows in expected.items():
-            sample = put_snapshot(writer, generation, rows, locations)
-            require(sample["new_objects"] == {1: 90, 2: 1, 3: 0}[generation], "unexpected staging")
-            print(engine.name, json.dumps(sample), flush=True)
-        (src / "secondary").rename(isolated / "secondary")
-        if engine != Plain:
-            (src / "secondary.key").rename(isolated / "secondary.key")
-        # Discard only this experiment's temporary source before opening the survivor.
-        shutil.rmtree(src)
-        readers = [engine] if engine == Plain else [engine, Rustic if engine == Restic else Restic]
-        for adapter in readers:
-            reader = adapter(isolated, "secondary")
-            start = perf_counter()
-            if engine != Plain:
-                reader.check()
-            mid = perf_counter()
-            for generation, rows in expected.items():
-                check_restore(reader, generation, rows)
-            check_restore(reader, 3, expected[3], selected=2)
-            print(engine.name, "read by", adapter.name, "3 inventories + selective pair OK",
-                  "check_s", round(mid-start, 3), "restore_s", round(perf_counter()-mid, 3), flush=True)
+                (isolated / "secondary.key").write_text(handoff.password(source, engine.name))
+        else:
+            create(engine, expected, src, isolated, export)
+            shutil.rmtree(src)
+        verify(engine, expected, isolated)
+        if export:
+            handoff.transfer(secondary, handoff.BUNDLE / engine.name, engine.name)
         corrupt(engine(isolated, "secondary"), expected[1][0]["sha256"])
+
+
+def verify(engine, expected, isolated):
+    readers = [engine] if engine == Plain else [engine, Rustic if engine == Restic else Restic]
+    for adapter in readers:
+        reader = adapter(isolated, "secondary")
+        start = perf_counter()
+        if engine != Plain:
+            reader.check()
+        mid = perf_counter()
+        for generation, rows in expected.items():
+            check_restore(reader, generation, rows)
+        check_restore(reader, 3, expected[3], selected=2)
+        print(engine.name, "read by", adapter.name, "3 inventories + selective pair OK",
+              "check_s", round(mid-start, 3), "restore_s", round(perf_counter()-mid, 3), flush=True)
 
 
 def corrupt(reader, shared):
@@ -199,8 +219,20 @@ def corrupt(reader, shared):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--export", action="store_true")
+    mode.add_argument("--restore-from", choices=["windows", "macos", "ubuntu"])
+    args = parser.parse_args()
     print(platform.system(), platform.machine(), flush=True)
+    if args.restore_from:
+        handoff.check_source(args.restore_from)
+        print("Restoring synthetic repositories from", args.restore_from, flush=True)
+    if args.export:
+        handoff.BUNDLE.mkdir()
     Restic.binary = restic()
     originals = {g: inventory(g) for g in (1, 2, 3)}
     for candidate in (Plain, Rustic, Restic):
-        evaluate(candidate, originals)
+        evaluate(candidate, originals, export=args.export, source=args.restore_from)
+    if args.export:
+        (handoff.BUNDLE / "source.txt").write_bytes(handoff.binding(handoff.HOST).encode())

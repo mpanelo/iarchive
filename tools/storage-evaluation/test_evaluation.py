@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import handoff
 from engines import Plain
 from evaluate import check_restore, fixture, inventory, put_snapshot, restore, write_batch
 
@@ -54,11 +55,16 @@ class RecoveryTests(unittest.TestCase):
 
     def test_missing_shared_object_blocks_both(self):
         put_snapshot(self.writer, 2, inventory(2), self.locations)
+        dest = self.reader.root / "destination"
+        fixture(dest)
+        handoff.transfer(self.reader.path, dest / "secondary", "plain")
+        survivor = Plain(dest, "secondary")
+        check_restore(survivor, 1, self.first)
         shared = self.first[0]["sha256"]
-        (self.reader.path / "data-1" / shared).unlink()
+        (survivor.path / "data-1" / shared).unlink()
         for generation in (1, 2):
             with self.subTest(generation=generation), self.assertRaisesRegex(FileNotFoundError, shared):
-                restore(self.reader, generation)
+                restore(survivor, generation)
 
     def test_invalid_locator_blocks_restore(self):
         path = self.reader.path / "map-1" / "manifest.json"
@@ -67,3 +73,25 @@ class RecoveryTests(unittest.TestCase):
         path.write_text(json.dumps(doc))
         with self.assertRaisesRegex(ValueError, "unknown batch"):
             restore(self.reader, 1)
+
+    def test_handoff_requires_matching_origin(self):
+        with patch.object(handoff, "BUNDLE", self.reader.root):
+            marker = self.reader.root / "source.txt"
+            marker.write_bytes(handoff.binding("windows").encode())
+            handoff.check_source("windows")
+            with self.assertRaisesRegex(ValueError, "wrong source"):
+                handoff.check_source("macos")
+            with patch.dict(handoff.os.environ, GITHUB_RUN_ID="other"):
+                with self.assertRaisesRegex(ValueError, "workflow run"):
+                    handoff.check_source("windows")
+
+    def test_handoff_excludes_credentials_and_links(self):
+        source = self.reader.path
+        (source / "secondary.key").write_bytes(b"fixture")
+        with self.assertRaisesRegex(ValueError, "unexpected repository file"):
+            handoff.transfer(source, self.reader.root / "unexpected", "plain")
+        (source / "secondary.key").unlink()
+        first = source / "data-1" / self.first[0]["sha256"]
+        (self.reader.root / "alias").hardlink_to(first)
+        with self.assertRaisesRegex(ValueError, "unsafe handoff entry"):
+            handoff.transfer(source, self.reader.root / "linked", "plain")

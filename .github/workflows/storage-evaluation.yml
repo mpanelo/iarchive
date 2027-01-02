@@ -14,19 +14,20 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: tools/storage-evaluation
+    shell: bash
+
 jobs:
   evaluate:
     name: Storage evaluation (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    defaults:
-      run:
-        working-directory: tools/storage-evaluation
-        shell: bash
+        os: [windows, macos, ubuntu]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -46,12 +47,68 @@ jobs:
         run: python -m unittest -v
       - name: Compare backup and recovery
         id: comparison
-        run: python evaluate.py | tee storage-evaluation.txt
+        run: python evaluate.py --export | tee storage-evaluation.txt
       - name: Upload synthetic measurements
         if: always() && steps.comparison.outcome != 'skipped'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: storage-evaluation-${{ matrix.os }}
           path: tools/storage-evaluation/storage-evaluation.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Share verified synthetic secondary repositories
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: synthetic-${{ matrix.os }}
+          path: tools/storage-evaluation/handoff/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  restore:
+    name: Restore ${{ matrix.source }} backups on ${{ matrix.os }}
+    needs: evaluate
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [windows, macos, ubuntu]
+        os: [windows, macos, ubuntu]
+        exclude:
+          - {source: windows, os: windows}
+          - {source: macos, os: macos}
+          - {source: ubuntu, os: ubuntu}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: synthetic-${{ matrix.source }}
+          path: tools/storage-evaluation/handoff
+          digest-mismatch: error
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          workspaces: tools/storage-evaluation
+          save-if: 'false'
+      - name: Build the destination reader
+        run: cargo build --release --locked
+      - name: Verify the pinned Restic download
+        run: python setup.py
+      - name: Restore historical snapshots and selected resources
+        id: recovery
+        run: python evaluate.py --restore-from ${{ matrix.source }} | tee recovery.txt
+      - name: Upload recovery measurements
+        if: always() && steps.recovery.outcome != 'skipped'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: recovery-${{ matrix.source }}-to-${{ matrix.os }}
+          path: tools/storage-evaluation/recovery.txt
           if-no-files-found: error
           retention-days: 14
