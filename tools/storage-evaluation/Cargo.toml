@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "storage-evaluation"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+rustic_core = "=0.15.0"
+rustic_backend = { version = "=0.9.0", default-features = false }

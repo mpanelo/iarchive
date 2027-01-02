@@ -1,0 +1,30 @@
+# Only this isolated experiment. Production Cargo and its policy stay separate.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+confidence-threshold = 0.93
+exceptions = [
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # Rustic's encryption and compression dependencies. Keep upstream
+    # copyright notices and terms with any future binary redistribution.
+    { crate = "subtle@=2.6.1", allow = ["BSD-3-Clause"] },
+    { crate = "zstd@=0.14.6", allow = ["BSD-3-Clause"] },
+    { crate = "zstd-safe@=8.5.0", allow = ["BSD-3-Clause"] },
+    { crate = "zstd-sys@=2.2.1", allow = ["BSD-3-Clause", "BSD-2-Clause"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

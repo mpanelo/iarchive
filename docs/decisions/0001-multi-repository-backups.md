@@ -1,102 +1,80 @@
 # ADR 0001 — Incremental backups across independent repositories
 
-**Proposed for review.** The [current workflow](../workflows.md) and
+**Proposed.** The [current workflow](../workflows.md) and
 [replication safeguards](../replication.md) remain in force.
+[ADR 0002](0002-storage-engine-selection.md) covers engine evaluation.
 
-## Proposed boundary
+## Boundary
 
-Optimize iarchive for backup and recovery. Album folders duplicate shared
-photos, and full copies per run duplicate unchanged files. iarchive owns
-photo identities, portable logical snapshots, whole-file verification,
-replication policy and recovery requirements. Browsing belongs in a separate
-read-only client.
+Provide the same backup and recovery operations on Windows, macOS and Linux.
+Use portable resource IDs and relative paths. A backup written on one platform
+must restore on another. Platform adapters report their own capabilities.
+Missing filesystem or hardware evidence stays **NOT VERIFIED**.
 
-**The physical repository format and engine remain open.** A storage engine
-may choose its own chunking, packing, compression, encryption and snapshot
-layout. Record the choice in a separate decision after a synthetic evaluation.
+Python obtains cloud observations and bytes. Rust owns planning, original
+hashes, logical snapshots, replication policy and recovery. Platform launchers
+handle interaction. Browsing belongs in a separate read-only client.
 
-## Repository and recovery
+## Recovery contract
 
-- Use a versioned logical manifest on local drives and NAS storage. Record
-  repository and replica IDs separately from mount paths and hardware evidence.
-- Record the SHA-256 and size of every original resource. Reuse complete
-  files only for exact byte matches. Keep distinct asset and resource records,
-  including edits, motion companions, names, album memberships and uncertain links.
-- Give each immutable snapshot a unique ID and UTC time. Its complete manifest
-  maps the declared source scope and resource versions to recoverable content.
-  Record omissions explicitly. Keep manifests and staging outside media.
-- Every complete replica must restore a snapshot and rebuild the local SQLite
-  catalog without another drive, the original computer or cloud access.
-  Validate paths and hashes on restore. Never overwrite existing files.
-- Retain history indefinitely. Source deletion never removes archived objects.
-  No automatic garbage collection. Import existing cycles separately and leave
-  them intact. Protect manifests as private data and keep credentials out.
+- Give each immutable logical snapshot a unique ID, UTC time, schema version,
+  source scope and complete resource inventory. Record omissions, deletions
+  and uncertain relationships explicitly. An unavailable required resource
+  blocks completion. Source deletion never removes archived content.
+- Preserve account, zone, asset, master, owner, version, variant, provenance,
+  original name, capture time and offset, album membership and relationship
+  evidence. Keep unknown fields distinct from negative observations.
+- Identify content by SHA-256 and byte count. Identical bytes may share storage.
+  Preserve every logical resource, including edits and motion companions.
+- Each destination must resolve every content reference locally through a
+  portable recovery map. Keep engine snapshot IDs separate from logical IDs.
+  Discover the map without SQLite or a pointer to itself. Never require replay
+  of prior logical manifests, another replica, the original computer or iCloud.
+- Restore into fresh storage with documented independent tools and separately
+  held keys. Reject links, reparse points, path escapes and collisions. Never
+  overwrite files. Rehash originals and reconstruct the catalog from manifests.
+- Encrypt content and private metadata before real use. Test offline key
+  recovery. Exclude cloud credentials, sessions and signed URLs. Retain a
+  separately protected inventory to detect deletion or rollback.
 
 ## Incremental operation
 
-Reuse a resource only when source identity, version evidence and verified
-bytes support it. Otherwise download again or report a gap. Copy missing
-content to each destination, verify destination bytes independently and
-stop on conflicts. Resume interrupted transfers from checked evidence.
-Publish completion only after the manifest, recovery mappings and all
-referenced content are durable on that destination. Retain every physical
-snapshot needed for recovery. Partial work never counts as complete.
+Reuse only when source identity, resource version evidence and verified bytes
+agree. A filename, timestamp or asset tag alone is insufficient. Otherwise
+download again or record a gap. Preserve previous versions.
 
-Track completion per snapshot and destination. An offline destination stays
-pending while others can finish. Report required and desired copy counts,
-current verification, failure-domain independence and cloud coverage
-separately. Incremental checks cannot replace an uncached deep verification.
-Sharing objects saves space but makes corruption affect multiple snapshots.
+Stage bounded batches outside media. Checkpoint only validated work. Keep
+manifests and staging outside archive roots. For each destination, distinguish
+stored content, published metadata, resolved references, verified bytes and
+tested recovery. Track the time, coverage and method of each check.
 
-## NAS and independence
+Publish completion only after durable writes and independent verification
+of the full dependency set. An interruption, lost acknowledgement or ambiguous
+result leaves the operation unresolved. Recheck identity and reconcile existing
+records before resuming. Never overwrite a conflict or count a partial.
+Incremental checks cannot replace uncached deep verification.
 
-Treat an SMB share on a ZFS NAS as another repository. Keep SQLite local,
-batch remote operations and verify repository identity after reconnection.
+Retain history and all referenced physical snapshots indefinitely. Disable
+expiration and automatic pruning. Report capacity shortages. Record which
+snapshots depend on damaged content. Import legacy cycles separately without
+changing their files, bindings or historical evidence.
+
+## Destinations and independence
+
+Track each repository, replica, mount and observed failure domain separately.
+Offline destinations remain pending. Report required and desired copy counts,
+current verification, physical independence and cloud coverage independently.
+One missing required copy blocks overall success.
+
+Keep SQLite local. Serialize writers and maintenance per repository. After an
+SMB reconnect, revalidate the endpoint, repository and ownership before use.
 Stop publication if exclusive writing, safe paths, durable writes or
-no-overwrite semantics cannot be established. ZFS snapshots and scrubs
-can supplement application checks.
+no-overwrite semantics cannot be established.
 
-Count aliases of one share once. Treat shares on one NAS as one failure
-domain by default. Configured labels and distinct paths cannot prove
-hardware independence. Report unknown topology as **NOT VERIFIED**.
-NAS copies do not qualify for the existing two-physical-drive cleanup gate.
+Count aliases once. Treat clones as unverified until independently enrolled.
+Shares on one NAS share a failure domain by default. ZFS snapshots and scrubs
+supplement application checks. Keep an offline or independently protected copy.
 
-## Storage evaluation
-
-Compare the [Restic CLI](https://github.com/restic/restic) and a Rust
-integration using [rustic_core](https://github.com/rustic-rs/rustic_core).
-Evaluate the cost of subprocess and version management against library
-coupling and API stability. Test repository interoperability in both
-directions with pinned versions. Compare both with a simple whole-file
-store as a design baseline. No engine or custom format is approved.
-
-Use the same synthetic library and record pass, fail or untested for each case.
-
-1. Back up a baseline, then change 1% of resources. Include duplicate assets,
-   edits, motion companions and album-only changes. Restore both complete
-   logical snapshots. Measure staging space, bytes read and transferred,
-   storage growth, time and peak memory. Identify any full-mirror requirement.
-2. Replicate to a second repository and an SMB test share. Interrupt transfers,
-   reconnect and check that each replica can resolve its own references even
-   when engine snapshot IDs differ. Test missing and corrupt shared content.
-3. On a clean machine with one replica, documented tools and recovery keys,
-   recover the manifest and media without iarchive, the original catalog or cloud access.
-   Compare full and selective restores with independently recorded SHA-256
-   values. Rebuild the catalog and check all logical relationships.
-
-Reject designs that lose history, depend on another replica for recovery
-or cannot prove restored bytes. Prefer an existing engine if it meets these
-requirements with less long-term maintenance. Document any remaining gaps.
-
-## Independent review
-
-Before implementation, document blockers and the evidence needed to resolve them.
-
-1. Can a clean machine restore a chosen snapshot from one replica after
-   catalog loss, including duplicate assets and all recorded variants?
-2. Can a disconnect, competing writer, share remap or lost acknowledgement
-   publish false success, overwrite data or count one copy twice?
-3. Which source changes require fresh downloads, and how will verification
-   expose corruption of an object shared by several snapshots?
-4. Which format, privacy and migration decisions must be settled before
-   storing real media, including encryption and recovery of keys?
+Neither NAS copies nor new engine receipts satisfy existing quarantine or
+cloud removal gates. Preserve fresh raw-byte checks on both physical drives
+and separate approval for any Photos change.
