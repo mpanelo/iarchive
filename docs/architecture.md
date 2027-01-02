@@ -1,5 +1,18 @@
 # Architecture
 
+## Component boundaries
+
+Rust owns SQLite archive state, file hashing, drive identity, replication,
+deep verification and local recovery. Python integrates the pinned cloud
+provider, applies per-workflow transport restrictions and coordinates Rust
+commands. Its download receipts cannot replace fresh native verification.
+PowerShell handles Windows setup, drive selection and process launch. Keep
+account credentials inside the Python process that uses them.
+
+The Windows archive and cleanup launchers use [shared helpers](../tools/cloud-common/README.md)
+to validate [per-account sessions](workflows.md#apple-sign-in). Each workflow
+enforces its own permissions. Research probes keep separate session paths.
+
 ## Archive-only launcher
 
 `scripts/windows/archive.ps1` runs `tools/cloud-archive` separately from the Rust
@@ -8,8 +21,8 @@ album. Fixed arguments request originals, available adjusted/alternative images,
 original Live Photo motion and videos. There is no whole-library mode yet.
 
 The wrapper rejects Photos modification endpoints, redirects and throttling,
-spaces request starts by one second, and isolates sign-in in temporary private
-storage. It binds destination paths to full observed IDs to detect filename
+spaces request starts by one second, and isolates sign-in in the download
+worker. It binds destination paths to full observed IDs to detect filename
 collisions. Warnings, failed assets, partial streams and extra staging files
 prevent a download receipt. No source metadata editing or local pruning is enabled.
 

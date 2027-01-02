@@ -17,9 +17,10 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ```
 
 1. Choose the primary and secondary drive letters and enter the exact album name.
-2. Answer `y` to download. Enter your Apple Account email and use the password
-   dialog. Follow any verification-code prompts in Terminal.
-3. Check the downloaded file count and bytes. Answer `y` to copy and deep-verify.
+2. Check the album and both destinations. Answer `y` once to sign in, download,
+   copy and deep-verify. Enter your [Apple Account email](#apple-sign-in).
+3. The script displays the file count and bytes, then copies and verifies
+   automatically. Leave both drives connected until it finishes.
 
 Keep other programs from writing to the archive. Wait for confirmation that
 both copies passed fresh verification on separate physical drives. This covers
@@ -31,24 +32,35 @@ uploads finished or the whole library was backed up.
 - **During download** — Keep the unfinished files and start the script again
   for a fresh cycle. An incomplete download cannot resume.
 - **After download** — Use the printed **Resume** command from the same checkout
-  to copy or reverify without signing in again.
+  and confirm once to copy or reverify without signing in again.
 
 Each run creates `iarchive-archives\archive-<id>` on each drive. Look in `media`
 for finished files. Partial downloads stay in `downloads`. Keep both drive folders
-and the private `.smoke\archive-<id>` folder. A crash may leave session data there.
+and the private `.smoke\archive-<id>` folder.
 
 <details>
 <summary>Download scope and limits</summary>
 
 The default library is `PrimarySync`. Use `-Library` for another known library.
-Each new download uses an isolated session. Requests start at least one second
-apart and stop on a server pause. The pilot allows up to 100,000 downloaded files.
+Requests start at least one second apart and stop on a server pause.
+The pilot allows up to 100,000 downloaded files.
 
 The helper requests originals, available edited and alternative images,
 original Live Photo motion and videos without conversion or metadata edits.
 Edited motion and edit recipes remain unverified.
 
 </details>
+
+## Apple sign-in
+
+Enter your Apple Account email. If prompted, check that the password field
+has focus before pasting, then choose **OK**. Follow the device or SMS prompt.
+Your email and verification codes remain visible in Terminal. Keep them private.
+
+Archive and cleanup share a session for up to seven days from sign-in.
+Reuse does not extend it. Apple may ask you to sign in sooner. Use the same
+Windows account and elevation for both launchers. Keep `.smoke/cleanup-sessions`
+private. Passwords stay in memory.
 
 ## Use existing files
 

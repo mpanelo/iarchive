@@ -5,6 +5,9 @@ Use the [Rust Style Guide](https://doc.rust-lang.org/style-guide/) and
 Rustfmt uses Rust 2024 style with a 100-character width. VS Code recommends
 [rust-analyzer](https://rust-analyzer.github.io/book/) and runs Clippy on save.
 
+For guided cloud workflows, start with the [shared helper reference](../tools/cloud-common/README.md)
+and [component boundaries](architecture.md#component-boundaries).
+
 ## Set up
 
 From the checkout:

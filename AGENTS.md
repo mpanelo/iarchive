@@ -19,6 +19,18 @@ The executable is `iarchive`. Read local planning instructions before changing s
 - Scan cache is an optimization, never evidence for a future deletion gate. Replica verification must independently hash both roots without cached hashes. Never overwrite conflicting destination files or prune extra files; interrupted partials remain outside media and never count as verified.
 - Interrupted scans must retain per-file progress and invalidate completion; errors must not disappear behind successful counts.
 
+## Shared components
+
+- Follow [component boundaries](docs/architecture.md#component-boundaries).
+  Rust verifies archives, Python integrates cloud providers, and PowerShell
+  launches Windows workflows.
+- Reuse [cloud-common](tools/cloud-common/README.md) for prompts, sessions
+  and diagnostics. Test shared changes through the affected launchers.
+- Show email and verification input. Focus the masked Windows password field.
+  Never persist passwords. Validate sessions on reuse without extending seven days.
+- One default-No archive prompt covers download, replication and verification.
+  Resume stays local. Always require separate approval for Photos changes.
+
 ## Commit messages
 
 Use this pattern consistently:

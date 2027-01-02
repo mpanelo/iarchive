@@ -154,6 +154,9 @@ a clean archive. Nothing is cleaned up automatically.
 If no report was created, use the console error. Passing tests do not prove that
 your real archive or iCloud library is fully backed up.
 
+A Windows archive trial verified seven files (14,267,473 bytes) on two
+OS-reported physical drives. This covered the downloaded files only.
+
 ## Troubleshooting
 
 ### Scripts are disabled

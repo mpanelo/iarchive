@@ -117,16 +117,8 @@ Check Recently Deleted and restore the test item manually when required.
 
 ## Apple sign-in
 
-Confirm sign-in and enter the same Apple Account email each time. Paste your
-password into the Windows dialog and choose **OK**. If prompted, enter the
-six-digit code in Terminal or select a phone by letter for SMS. Codes are
-visible and may remain in scrollback. Never share credentials, logs or screenshots.
-
-The launcher keeps the password in memory and saves a separate session for
-each email under `.smoke/cleanup-sessions`. Keep this directory private.
-Apple checks the session on later runs and may require sign-in sooner.
-Reuse does not extend the seven days from successful sign-in. The next
-confirmed sign-in removes expired entries. Older run folders are untouched.
+Follow [Apple sign-in](workflows.md#apple-sign-in) for the shared seven-day
+session. Cleanup still requires separate confirmation before removal.
 
 ## Troubleshooting
 
