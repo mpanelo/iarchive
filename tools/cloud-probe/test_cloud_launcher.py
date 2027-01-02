@@ -45,7 +45,7 @@ class CloudLauncherTests(unittest.TestCase):
         answers = (*answers[:1], 'fake@example.invalid', *answers[1:])
         with patch.object(sys, 'argv', argv), patch('builtins.input', side_effect=answers), \
                 patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True), \
-                patch.object(launcher, 'CleanupService', return_value=self.service, side_effect=authentication_error) as authenticate, \
+                patch.object(launcher, 'CachedService', return_value=self.service, side_effect=authentication_error) as authenticate, \
                 patch.object(launcher, 'password_prompt', return_value='SECRET_PASSWORD') as credentials, \
                 patch.object(launcher, 'new_run', side_effect=private_run), \
                 patch.object(launcher, 'discover_zones', return_value=(self.fixture.zones, [])) as discovery, \
@@ -195,7 +195,7 @@ class CloudLauncherTests(unittest.TestCase):
         with patch.object(launcher, 'verify_second_factor') as verify:
             result, summaries, _, _, output = self.invoke(answers=('y', ''))
         self.assertEqual(result, 0)
-        verify.assert_called_once_with(self.service, visible=sys.platform == 'win32')
+        verify.assert_called_once_with(self.service, visible=True)
         self.assertNotIn('modify', self.fixture.calls)
 
     def test_uncertain_write_is_not_reported_unchanged(self):

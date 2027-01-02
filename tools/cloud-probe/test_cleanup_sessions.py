@@ -110,7 +110,7 @@ class CleanupSessionTests(unittest.TestCase):
                     patch.object(HTTPAdapter, 'send', return_value=response) as send, \
                     launcher.read_guard(launcher.Pacer(), auth_only=True):
                 def connect():
-                    return cache.CleanupService('com', 'first@example.invalid', prompt,
+                    return cache.CachedService('com', 'first@example.invalid', prompt,
                                                 cookie_directory=str(session.path), with_family=False)
                 if status == 200:
                     service = connect()

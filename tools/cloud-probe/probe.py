@@ -259,7 +259,8 @@ def verify_second_factor(service, *, visible=False) -> None:
 
     def prompt(message):
         if visible:
-            return input(f"{message} (visible in terminal): ")
+            from prompts import verification_code
+            return verification_code(message)
         return getpass.getpass(f"{message} (hidden, local only): ")
 
     with patch.object(authentication, "prompt_string", prompt):

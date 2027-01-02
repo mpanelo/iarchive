@@ -121,7 +121,7 @@ class CloudPreparationTests(unittest.TestCase):
                                        '--primary-run', str(roots[0]), '--secondary-run', str(roots[1])]), \
                 patch.object(prep, 'REPO', self.repo), patch.object(launcher, 'new_run', side_effect=private_run), \
                 patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True), \
-                patch.object(launcher, 'CleanupService', return_value=self.service, side_effect=sign_in) as authenticate, \
+                patch.object(launcher, 'CachedService', return_value=self.service, side_effect=sign_in) as authenticate, \
                 patch.object(launcher, 'password_prompt', return_value='SECRET_PASSWORD'), \
                 patch.object(launcher, 'discover_zones', return_value=({**self.metadata.zones, 'shared': []}, [])), \
                 patch('builtins.input', side_effect=answers), patch.object(prep, 'serve', side_effect=self.review_page), \

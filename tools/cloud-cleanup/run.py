@@ -3,23 +3,24 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-import getpass
 import logging
 import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-common'))
 from cloud_metadata import require_provider
+from auth_diagnostics import AccountMismatch, sign_in_failure
 from cloud_workflow import CloudCleanup, recover_run, recovery_input
 from conflict import Pacer, read_guard
 from prepare_review import ReviewDraft
-from probe import (PIN, ProbeBlocked, authenticated_account, discover_zones, new_run,
+from probe import (PIN, authenticated_account, discover_zones, new_run,
                    save_new, verify_second_factor)
-from prompts import Cancelled, confirm
+from cloud_prompts import Cancelled, account_email, confirm, password_prompt
 from prototype import Blocked, canonical
 from supervised import Backups, Cleanup, MAX_TARGETS, postcheck_message
-from session_cache import CleanupService, session_cache
+from session_cache import CachedService, session_cache
 
 
 def ask_path(question, value):
@@ -34,56 +35,6 @@ def ask_path(question, value):
     if len(answer) >= 2 and answer[0] == answer[-1] and answer[0] in ('"', "'"):
         answer = answer[1:-1]
     return Path(answer)
-
-
-class AccountMismatch(Blocked):
-    """The signed-in account differs from the saved selection."""
-
-
-def sign_in_failure(error, stage, pacer, summary):
-    from pyicloud_ipd import exceptions as provider
-    from requests.exceptions import RequestException, Timeout
-    from changes import ChangesBlocked
-    from conflict import ConflictBlocked
-
-    # Only fixed labels may reach the console or the saved summary.
-    categories = (
-        (KeyboardInterrupt, 'INTERRUPTED'),
-        (Timeout, 'TIMEOUT'),
-        ((RequestException, provider.PyiCloudConnectionErrorException,
-          provider.PyiCloudConnectionException), 'CONNECTION_ERROR'),
-        (provider.PyiCloudFailedLoginException, 'SIGN_IN_FAILED'),
-        (provider.PyiCloudFailedMFAException, 'VERIFICATION_FAILED'),
-        (provider.PyiCloudException, 'PROVIDER_ERROR'),
-        ((ChangesBlocked, ConflictBlocked, ValueError), 'RESPONSE_ERROR'),
-        (AccountMismatch, 'ACCOUNT_MISMATCH'),
-        ((ProbeBlocked, Blocked), 'ACCOUNT_CHECK_FAILED'),
-        (OSError, 'LOCAL_IO_ERROR'),
-    )
-    category = next((label for kind, label in categories if isinstance(error, kind)), 'UNEXPECTED_ERROR')
-    if pacer.request_blocked:
-        category = 'REQUEST_BLOCKED'
-    summary.update(authentication_stage=stage, request_stage=pacer.request_stage,
-                   http_status=pacer.http_status, request_blocked=pacer.request_blocked,
-                   error_category=category, apple_error_code=pacer.apple_error_code)
-    factor = {None: 'unknown', True: 'yes', False: 'no'}[summary['two_factor_requested']]
-    status = f'HTTP {pacer.http_status}' if pacer.http_status is not None else 'no HTTP response'
-    if pacer.apple_error_code is not None:
-        status += f', Apple code {pacer.apple_error_code}'
-    reason = 'Account does not match the saved selection. ' if category == 'ACCOUNT_MISMATCH' else ''
-    return Blocked(
-        f'{reason}Sign-in stopped during {stage} ({category}). '
-        f'Last request: {pacer.request_stage or "none"} ({status}). '
-        f'Two-factor verification requested: {factor}. '
-        f'Request blocked locally: {"yes" if pacer.request_blocked else "no"}.'
-    )
-
-
-def password_prompt():
-    if sys.platform == 'win32':
-        from password_dialog import ask
-        return ask('Sign in to Apple')
-    return getpass.getpass('Apple password (hidden): ')
 
 
 @contextmanager
@@ -130,16 +81,12 @@ def account_session(draft, *, recovery=False, preparation=False):
         repo = Path(__file__).resolve().parents[2]
         run = new_run(repo)
         print(f'Private account-session output: {run}')
-        account = input('Apple account email (visible as you type): ').strip()
-        if not account:
-            raise Cancelled
+        account = account_email()
         cached = stack.enter_context(session_cache(run.parent, account))
-        if cached.previous:
-            print('Checking the saved session with Apple.')
         with read_guard(pacer, auth_only=True):
             summary['authentication_attempted'] = True
             stage = 'provider sign-in'
-            service = CleanupService('com', account, password_provider,
+            service = CachedService('com', account, password_provider,
                                      cookie_directory=str(cached.path), with_family=False, http_timeout=30)
             stack.callback(service.session.close)
             fresh = password is not None
@@ -148,7 +95,7 @@ def account_session(draft, *, recovery=False, preparation=False):
             summary['two_factor_requested'] = bool(service.requires_2fa)
             if summary['two_factor_requested']:
                 stage = 'two-factor verification'
-                verify_second_factor(service, visible=sys.platform == 'win32')
+                verify_second_factor(service, visible=True)
             stage = 'account validation'
             account_id = authenticated_account(service)
             if service.requires_2sa:

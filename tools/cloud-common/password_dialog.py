@@ -3,10 +3,11 @@
 import ctypes as ct
 import struct
 
-from prompts import Cancelled
+from cloud_prompts import Cancelled
 
 
 WM_INITDIALOG, WM_COMMAND, WM_CLOSE = 0x110, 0x111, 0x10
+WM_SHOWWINDOW, FOCUS_PASSWORD = 0x18, 0x8001
 IDOK, IDCANCEL, PASSWORD, SHOW, NOTICE = 1, 2, 101, 103, 104
 EM_SETPASSWORDCHAR = 0xCC
 MASK = 0x25CF
@@ -67,7 +68,12 @@ def ask(title):
     set_text = bind('SetDlgItemTextW', wt.BOOL, ct.c_int, wt.LPCWSTR)
     get_text = bind('GetDlgItemTextW', wt.UINT, ct.c_int, wt.LPWSTR, ct.c_int)
     end = bind('EndDialog', wt.BOOL, ct.c_ssize_t)
+    field = bind('GetDlgItem', wt.HWND, ct.c_int)
+    focus = bind('SetFocus', wt.HWND)
+    foreground = bind('SetForegroundWindow', wt.BOOL)
+    post = bind('PostMessageW', wt.BOOL, wt.UINT, wt.WPARAM, wt.LPARAM)
     result = None
+    shown = False
 
     def read(hwnd, field):
         length = send(hwnd, field, 0x000E, 0, 0)  # WM_GETTEXTLENGTH
@@ -81,18 +87,30 @@ def ask(title):
 
     @proc
     def handle(hwnd, message, wparam, lparam):
-        nonlocal result
+        nonlocal result, shown
         try:
             command = wparam & 0xffff if message == WM_COMMAND else None
             if message == WM_INITDIALOG or command == SHOW:
                 visible = checked(hwnd, SHOW) == 1
                 send(hwnd, PASSWORD, EM_SETPASSWORDCHAR, 0 if visible else MASK, 0)
+                if message == WM_INITDIALOG:
+                    focus(field(hwnd, PASSWORD))
+                    return False  # We assigned focus explicitly.
+            elif message == WM_SHOWWINDOW and wparam and not shown:
+                shown = True
+                post(hwnd, FOCUS_PASSWORD, 0, 0)
+                return False
+            elif message == FOCUS_PASSWORD:
+                # Request activation once, after Windows has shown the dialog.
+                foreground(hwnd)
+                focus(field(hwnd, PASSWORD))
             elif message == WM_CLOSE or command == IDCANCEL:
                 end(hwnd, IDCANCEL)
             elif command == IDOK:
                 value = read(hwnd, PASSWORD)
                 if not value:
                     set_text(hwnd, NOTICE, 'Enter a password or choose Cancel.')
+                    focus(field(hwnd, PASSWORD))
                 else:
                     result = value
                     end(hwnd, IDOK)

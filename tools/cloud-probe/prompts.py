@@ -1,14 +1,9 @@
-"""One explicit, default-No choice before an operation starts."""
+"""Compatibility imports for standalone cloud research tools."""
 
+from pathlib import Path
+import sys
 
-class Cancelled(Exception):
-    """The user declined before account access or downloads."""
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-common'))
+from cloud_prompts import Cancelled, account_email, confirm, password_prompt, verification_code
 
-
-def confirm(question):
-    try:
-        answer = input(question + ' [y/N] ').strip().casefold()
-    except (EOFError, KeyboardInterrupt):
-        raise Cancelled from None
-    if answer not in ('y', 'yes'):
-        raise Cancelled
+__all__ = ['Cancelled', 'account_email', 'confirm', 'password_prompt', 'verification_code']

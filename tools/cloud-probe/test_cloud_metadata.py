@@ -232,7 +232,7 @@ class CloudMetadataTests(unittest.TestCase):
         for tty, answer, rejection in ((False, 'y', cloud.Blocked), (True, '', Cancelled), (True, 'no', Cancelled), (True, 'wrong', Cancelled)):
             with self.subTest(tty=tty), patch.object(sys.stdin, 'isatty', return_value=tty), \
                     patch.object(sys.stderr, 'isatty', return_value=tty), patch('builtins.input', return_value=answer), \
-                    patch.object(cloud.getpass, 'getpass') as credentials, redirect_stdout(io.StringIO()), \
+                    patch.object(cloud, 'account_email') as credentials, redirect_stdout(io.StringIO()), \
                     self.assertRaises(rejection):
                 with cloud.authenticate(self.data, album.NAME):
                     self.fail('Authentication should be refused')
@@ -251,7 +251,7 @@ class CloudMetadataTests(unittest.TestCase):
             with self.subTest(case=case), patch.object(sys.stdin, 'isatty', return_value=True), \
                     patch.object(sys.stderr, 'isatty', return_value=True), \
                     patch('builtins.input', return_value='y') as choice, \
-                    patch.object(cloud.getpass, 'getpass', return_value='local@example.test'), \
+                    patch.object(cloud, 'account_email', return_value='local@example.test'), \
                     patch.object(cloud, 'new_run', return_value=run), \
                     patch('pyicloud_ipd.PyiCloudService', return_value=self.service) as constructor, \
                     patch.object(cloud, 'discover_zones', return_value=(zones, ['incomplete'] if case == 'discovery' else [])) as discover, \

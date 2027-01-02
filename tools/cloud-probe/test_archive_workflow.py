@@ -9,8 +9,10 @@ import io
 import json
 import logging
 import os
+import secrets
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -78,11 +80,29 @@ class ArchiveFixture(unittest.TestCase):
         return self.files.complete('modeled-account')
 
     def finish(self):
-        with patch.object(archive, 'confirm'), redirect_stdout(io.StringIO()):
+        with patch('builtins.input', side_effect=AssertionError('Unexpected confirmation')), redirect_stdout(io.StringIO()):
             return archive.finish(self.plan)
 
 
 class ArchiveTests(ArchiveFixture):
+    def test_single_archive_confirmation(self):
+        def worker(*args, **kwargs):
+            self.seed()
+            return 0
+
+        with patch.object(archive.subprocess, 'call', side_effect=worker) as start, redirect_stdout(io.StringIO()):
+            with patch('builtins.input', return_value=''), self.assertRaises(archive.Cancelled):
+                archive.run_archive(self.plan, resume=False)
+            start.assert_not_called()
+            self.assertFalse((self.run / 'download-started.json').exists())
+            with patch('builtins.input', side_effect=['y']) as choice:
+                archive.run_archive(self.plan, resume=False)
+            self.assertIn('copy it to the second drive and deep-verify', choice.call_args.args[0])
+            with patch('builtins.input', side_effect=['y']) as resume:
+                archive.run_archive(self.plan, resume=True)
+            self.assertIn('Resume local', resume.call_args.args[0])
+            start.assert_called_once()
+
     def test_archive_and_verify_only_resume(self):
         receipt = self.seed()
         result = self.finish()
@@ -158,7 +178,12 @@ class ArchiveTests(ArchiveFixture):
                     finding = 'receipt is missing or changed'
                 else:
                     expected.unlink()
-                    os.symlink(self.run / 'archive-plan.json', expected)
+                    if os.name == 'nt':
+                        # Directory junctions exercise the reparse guard without Developer Mode.
+                        subprocess.run(['cmd', '/C', 'mklink', '/J', str(expected), str(self.run)],
+                                       check=True, capture_output=True)
+                    else:
+                        os.symlink(self.run / 'archive-plan.json', expected)
                     finding = 'link|reparse'
                 self.commands.clear()
                 with self.assertRaisesRegex(archive.Blocked, finding):
@@ -363,6 +388,68 @@ class DownloaderTests(ArchiveFixture):
             adapter.send(request).close()
         self.assertEqual(starts, [10.0, 11.0])
 
+    def test_archive_validates_shared_session(self):
+        from icloudpd import base
+        import session_cache
+        email = 'fake@example.invalid'
+        archive.write_new(self.run / 'download-started.json', archive.canonical({'plan_sha256': self.plan.sha256}))
+        with session_cache.session_cache(self.run.parent, email) as cached:
+            (cached.path / 'session.json').write_text(json.dumps({'session_token': secrets.token_urlsafe(24)}))
+            (cached.path / 'cookies.lwp').write_text('#LWP-Cookies-2.0\n')
+            expiry = cached.accept('123', fresh=True)
+
+        def core(logger, status, config, user, providers, *_args):
+            base.authenticator(logger, config.domain, {k.value: v for k, v in providers.items()},
+                               config.mfa_provider, status, user.username, lambda: None,
+                               cookie_directory=user.cookie_directory)
+            return 0
+
+        response = Response()
+        response.status_code = 200
+        response.request = Request('POST', 'https://setup.icloud.com/setup/ws/1/validate').prepare()
+        response.headers['Content-Type'] = 'application/json'
+        response.raw = io.BytesIO(json.dumps({'dsInfo': {'dsid': '123'}, 'webservices': {
+            'ckdatabasews': {'url': 'https://p01-ckdatabasews.icloud.com'}}}).encode())
+        with patch.object(base, 'core_single_run', side_effect=core), \
+                patch.object(HTTPAdapter, 'send', return_value=response) as send, \
+                patch('builtins.input', side_effect=[email]), patch.object(downloader, 'password_prompt') as password, \
+                patch.object(downloader.DownloadFiles, 'complete') as complete, redirect_stdout(io.StringIO()), \
+                patch('session_cache.time.time', return_value=expiry - 60):
+            downloader.download(self.plan)
+            password.assert_not_called()
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[1].url, 'https://setup.icloud.com/setup/ws/1/validate')
+            complete.assert_called_once_with(archive.digest('123'))
+            self.assertEqual(session_cache.valid_marker(cached.path, expiry - 1)['authenticated_at'],
+                             expiry - session_cache.LIFETIME)
+            self.assertIsNone(session_cache.valid_marker(cached.path, expiry))
+
+    def test_first_sign_in_uses_shared_prompts(self):
+        from icloudpd import authentication, base
+        from pyicloud_ipd.exceptions import PyiCloudFailedLoginException
+
+        archive.write_new(self.run / 'download-started.json', archive.canonical({'plan_sha256': self.plan.sha256}))
+
+        def authenticate(*args, **kwargs):
+            self.assertEqual(base.ask_password_in_console('unused'), ' synthetic password ')
+            self.assertEqual(authentication.prompt_string('Verification'), '012345')
+            raise PyiCloudFailedLoginException('SECRET')
+
+        def core(*args, **kwargs):
+            base.authenticator()
+
+        with patch.object(base, 'core_single_run', side_effect=core), \
+                patch.object(base, 'authenticator', side_effect=authenticate), \
+                patch('builtins.input', side_effect=['fake@example.invalid', '012345']) as visible, \
+                patch.object(downloader, 'password_prompt', return_value=' synthetic password ') as password, \
+                self.assertRaisesRegex(archive.Blocked, 'SIGN_IN_FAILED') as failure:
+            downloader.download(self.plan)
+        password.assert_called_once_with()
+        self.assertIn('visible as you type', visible.call_args_list[0].args[0])
+        self.assertIn('visible in terminal', visible.call_args_list[1].args[0])
+        self.assertNotIn('SECRET', str(failure.exception))
+        self.assertFalse((self.run / 'download-complete.json').exists())
+
     def test_worker_failure_hides_provider_details(self):
         for case in ('exception', 'warning'):
             plan = archive.create_plan(self.repo, self.first, self.second, self.exe, 'Synthetic album', 'PrimarySync')
@@ -376,10 +463,11 @@ class DownloaderTests(ArchiveFixture):
             with self.subTest(case=case), redirect_stderr(io.StringIO()) as output, \
                     patch.object(sys, 'argv', ['downloader.py', '--run', str(run)]), \
                     patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True), \
-                    patch.object(downloader.getpass, 'getpass', return_value='fake@example.invalid'), \
+                    patch('builtins.input', return_value='fake@example.invalid') as email, \
                     patch('icloudpd.base.run_with_configs', side_effect=failed) as provider:
                 self.assertEqual(downloader.main(), 1)
             provider.assert_called_once()
+            self.assertIn('visible as you type', email.call_args.args[0])
             self.assertNotIn('SECRET', output.getvalue())
             if case == 'warning':
                 self.assertIn('warning or failure', output.getvalue())
@@ -406,7 +494,7 @@ class DownloaderTests(ArchiveFixture):
                 return 0
             with patch.object(base, 'authenticator', return_value=service), patch.object(base, 'core_single_run', side_effect=core), \
                     patch.object(HTTPAdapter, 'send', side_effect=self.response, autospec=True), \
-                    patch.object(downloader.getpass, 'getpass', return_value='fake@example.invalid'), redirect_stdout(io.StringIO()) as output:
+                    patch('builtins.input', return_value='fake@example.invalid') as email, redirect_stdout(io.StringIO()) as output:
                 receipt = downloader.download(self.plan)
                 self.assertNotIn('fake@example.invalid', output.getvalue())
         self.assertEqual((receipt['assets'], receipt['files'], len(self.calls)), (1, 4, 4))

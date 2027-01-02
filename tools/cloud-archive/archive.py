@@ -17,6 +17,8 @@ import uuid
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/cloud-prototype'))
+sys.path.insert(0, str(REPO / 'tools/cloud-common'))
+from cloud_prompts import Cancelled, confirm
 from prototype import Blocked, Plan, canonical, digest, disjoint, file_set, hash_file, safe_path, write_new
 from reconcile import command_report, independent, load_input, path_key, relative
 
@@ -24,15 +26,6 @@ MODE = 'ARCHIVE_ONLY'
 MARKER = 'iarchive archive cycles v1\n'
 LIMITS = {'cloud_coverage': 'NOT VERIFIED', 'completed_phone_uploads': 'NOT VERIFIED',
           'resource_completeness': 'NOT VERIFIED', 'cloud_removal': 'UNAVAILABLE'}
-
-
-def confirm(question):
-    if input(question + ' [y/N] ').strip().lower() not in ('y', 'yes'):
-        raise Cancelled
-
-
-class Cancelled(Exception):
-    pass
 
 
 def fresh(path):
@@ -360,7 +353,6 @@ def finish(plan):
     if preview.get('planned_files') != receipt['files'] or preview.get('bytes') != receipt['bytes']:
         raise Blocked('Current media differs from the completed download')
     print(f"Ready: {receipt['files']} files, {receipt['bytes']:,} bytes.")
-    confirm('Copy and deep-verify this archive on the second drive?')
     if copied is None:
         copied = native(data, 'replicate', *replica_args(data))
         check_report(data, copied)
@@ -386,6 +378,20 @@ def finish(plan):
     print('Both local copies freshly verified on separate OS-reported physical drives.')
     print('iCloud is unchanged. Cloud coverage, complete variants and phone uploads remain NOT VERIFIED.')
     return result
+
+
+def run_archive(plan, *, resume):
+    data = plan.data()
+    with owned_run(plan):
+        if resume:
+            confirm('Resume local copying if needed and deep-verify both drives?')
+        else:
+            confirm('Sign in, download this album, copy it to the second drive and deep-verify both copies?')
+            write_new(Path(data['run']) / 'download-started.json', canonical({'plan_sha256': plan.sha256}))
+            code = subprocess.call([sys.executable, str(Path(__file__).with_name('downloader.py')), '--run', data['run']], cwd=data['run'])
+            if code != 0:
+                raise Blocked('Download stopped. Keep this incomplete cycle; start a new cycle to download again')
+        finish(plan)
 
 
 def main():
@@ -420,14 +426,7 @@ def main():
         print(f"Archive run: {data['run']}\nAlbum: {data['album']}\nLibrary: {data['library']}")
         print(f"Primary: {data['primary']}\nSecondary: {data['secondary']}")
         print('Archive only. No cloud removal, local pruning or changes to earlier cycles.')
-        with owned_run(plan):
-            if not args.resume:
-                confirm('Sign in and download this album into this new cycle?')
-                write_new(Path(data['run']) / 'download-started.json', canonical({'plan_sha256': plan.sha256}))
-                code = subprocess.call([sys.executable, str(Path(__file__).with_name('downloader.py')), '--run', data['run']], cwd=data['run'])
-                if code != 0:
-                    raise Blocked('Download stopped. Keep this incomplete cycle; start a new cycle to download again')
-            finish(plan)
+        run_archive(plan, resume=bool(args.resume))
         return 0
     except (Cancelled, EOFError, KeyboardInterrupt):
         print('Stopped. Existing files and any incomplete work are retained.')

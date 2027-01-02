@@ -6,9 +6,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-cleanup'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cloud-common'))
 import password_dialog as dialog
-from prompts import Cancelled
+from cloud_prompts import Cancelled
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows dialog controls')
@@ -42,6 +42,8 @@ class PasswordDialogTests(unittest.TestCase):
     def test_mask_and_exact_text(self):
         value = '  É!$漢字  '
         def exercise(user, hwnd):
+            user.GetFocus.restype = ct.c_void_p
+            self.assertEqual(user.GetFocus(), user.GetDlgItem(hwnd, dialog.PASSWORD))
             def click(control):
                 user.SendDlgItemMessageW(hwnd, control, 0xF5, 0, 0)  # BM_CLICK
             for step, expected in enumerate((dialog.MASK, 0, dialog.MASK)):

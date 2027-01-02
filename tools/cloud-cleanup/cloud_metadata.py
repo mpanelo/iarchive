@@ -1,7 +1,6 @@
 """Bounded, read-only Photos metadata for review preflight. No media or writes."""
 
 from contextlib import contextmanager
-import getpass
 from importlib.metadata import PackageNotFoundError, version
 import json
 import logging
@@ -19,7 +18,7 @@ from probe import (PIN, authenticated_account, discover_zones, new_run, reuse_co
                    save_new, verify_second_factor)
 from resources import build_resource_report
 from prototype import Blocked, canonical
-from prompts import confirm
+from prompts import account_email, confirm, password_prompt
 
 
 SOURCE = 'READ_ONLY_ICLOUD'
@@ -158,13 +157,11 @@ def authenticate(draft, album, reuse_session=None):
         cookies = reuse_cookies(repo, reuse_session) if reuse_session else run / 'cookies'
         print(f'Private metadata output: {run}')
         with read_guard(pacer):
-            account = getpass.getpass('Apple account email (hidden, local only): ').strip()
-            if not account:
-                raise Blocked('Missing account')
-            service = PyiCloudService('com', account, lambda: getpass.getpass('Apple password (local only): '),
+            account = account_email()
+            service = PyiCloudService('com', account, password_prompt,
                                      cookie_directory=str(cookies), with_family=False, http_timeout=30)
             if service.requires_2fa:
-                verify_second_factor(service)
+                verify_second_factor(service, visible=True)
             if service.requires_2sa or authenticated_account(service) != draft['scope']['account_id']:
                 raise Blocked('Authenticated account differs from the draft')
             summary['authenticated'] = True

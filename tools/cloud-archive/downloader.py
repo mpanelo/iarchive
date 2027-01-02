@@ -3,7 +3,6 @@
 import argparse
 import base64
 from contextlib import ExitStack, contextmanager
-import getpass
 from importlib.metadata import version
 import inspect
 import json
@@ -12,7 +11,6 @@ import os
 from pathlib import Path
 import shutil
 import sys
-import tempfile
 import time
 import unicodedata
 from unittest.mock import patch
@@ -23,6 +21,9 @@ from archive import (Blocked, REPO, canonical, destination, digest, exclusive_lo
 
 sys.path.insert(0, str(REPO / 'tools/cloud-probe'))
 from probe import AUTH_REQUESTS, PIN, authenticated_account
+from auth_diagnostics import error_category
+from cloud_prompts import Cancelled, account_email, password_prompt, verification_code
+from session_cache import CachedService, session_cache
 
 INTERVAL = 1.0
 
@@ -244,7 +245,7 @@ class DownloadFiles:
 
 def download(plan):
     # Serialize network work in this checkout, including an orphaned worker if
-    # its launching process was interrupted. No account/session files are read.
+    # its launching process was interrupted. Authentication has a separate lock.
     with exclusive_lock(Path(plan.data()['run']).parent / 'archive-download.lock'):
         return _download(plan)
 
@@ -252,7 +253,7 @@ def download(plan):
 def _download(plan):
     if version('icloudpd') != PIN:
         raise Blocked('The locked downloader version is required')
-    from icloudpd import base, download as upstream
+    from icloudpd import authentication, base, download as upstream
     transport = ReadOnlyTransport()
     files = DownloadFiles(plan, transport)
     if file_set(files.stage):
@@ -261,38 +262,45 @@ def _download(plan):
     if load_input(Path(data['run']) / 'download-started.json')[0] != {'plan_sha256': plan.sha256}:
         raise Blocked('Download intent differs from the plan')
     write_new(Path(data['run']) / 'worker-started.json', canonical({'plan_sha256': plan.sha256}))
-    account = label(getpass.getpass('Apple account email (hidden, local only): ').strip())
+    account = label(account_email())
+    fresh = False
     identity = []
     authenticate = base.authenticator
 
     def signed_in(*args, **kwargs):
-        service = authenticate(*args, **kwargs)
+        try:
+            service = authenticate(*args, **kwargs)
+        except (Cancelled, Blocked):
+            raise
+        except Exception as error:
+            raise Blocked(f'Sign-in failed ({error_category(error)}). Check the account and connection') from None
+        stack.callback(service.session.close)
+        if service.requires_2fa or service.requires_2sa:
+            raise Blocked('Account verification is incomplete')
         root = service._get_webservice_url('ckdatabasews').rstrip('/')
         parsed = urlsplit(root)
         if parsed.scheme != 'https' or not parsed.hostname or not parsed.hostname.endswith('.icloud.com') or parsed.query or parsed.fragment:
             raise Blocked('Authenticated Photos service is unavailable')
         transport.root = root
-        current = digest(authenticated_account(service))
+        account_id = authenticated_account(service)
+        current = digest(account_id)
         if identity and current != identity[0]:
             raise Blocked('Authenticated account changed')
-        identity[:] = [current]
-        stack.callback(service.session.close)
+        if not identity:
+            cached.accept(account_id, fresh=fresh)
+            identity.append(current)
+            print('Saved session validated.' if cached.previous and not fresh else 'Signed in.')
         return service
 
     def password(_account):
-        if os.name == 'nt':
-            sys.path.insert(0, str(REPO / 'tools/cloud-cleanup'))
-            from password_dialog import ask
-            value = ask('Apple Account password')
-            if value is None:
-                raise Blocked('Sign-in cancelled')
-            return value
-        return getpass.getpass('Apple Account password: ')
+        nonlocal fresh
+        fresh = True
+        return password_prompt()
 
     finding = StopOnFinding(level=logging.WARNING)
     logs = [logging.getLogger(name) for name in ('icloudpd', 'pyicloud_ipd')]
-    with tempfile.TemporaryDirectory(prefix='archive-auth-', dir=data['run']) as cookies, ExitStack() as stack:
-        global_config, users = configs(plan, account, Path(cookies))
+    with session_cache(Path(data['run']).parent, account) as cached, ExitStack() as stack:
+        global_config, users = configs(plan, account, cached.path)
         builder, media = base.download_builder, upstream.download_media
         for logger in logs:
             logger.addHandler(finding)
@@ -301,6 +309,8 @@ def _download(plan):
             logger.propagate = False  # No raw account names, filenames or provider bodies in progress output.
             stack.callback(setattr, logger, 'propagate', previous)
         stack.enter_context(transport.guard())
+        stack.enter_context(patch.object(authentication, 'PyiCloudService', CachedService))
+        stack.enter_context(patch.object(authentication, 'prompt_string', verification_code))
         stack.enter_context(patch.object(base, 'authenticator', signed_in))
         stack.enter_context(patch.object(base, 'ask_password_in_console', password))
         stack.enter_context(patch.object(base, 'download_builder', lambda *a, **kw: files.builder(builder, *a, **kw)))
@@ -321,6 +331,9 @@ def main():
             raise Blocked('Interactive sign-in is required')
         download(load_plan(args.run))
         return 0
+    except Cancelled:
+        print('Sign-in cancelled.', file=sys.stderr)
+        return 1
     except Blocked as error:
         print(f'Download stopped: {error}. No completion claimed; keep the run private.', file=sys.stderr)
         return 1
