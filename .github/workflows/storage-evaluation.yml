@@ -1,0 +1,57 @@
+name: Storage evaluation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/storage-evaluation/**'
+      - '.github/workflows/storage-evaluation.yml'
+  pull_request:
+    paths:
+      - 'tools/storage-evaluation/**'
+      - '.github/workflows/storage-evaluation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Storage evaluation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    defaults:
+      run:
+        working-directory: tools/storage-evaluation
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          workspaces: tools/storage-evaluation
+      - name: Build the isolated Rustic adapter
+        run: cargo build --release --locked
+      - name: Verify the pinned Restic download
+        run: python setup.py
+      - name: Test interrupted operations and recovery safeguards
+        run: python -m unittest -v
+      - name: Compare backup and recovery
+        id: comparison
+        run: python evaluate.py | tee storage-evaluation.txt
+      - name: Upload synthetic measurements
+        if: always() && steps.comparison.outcome != 'skipped'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: storage-evaluation-${{ matrix.os }}
+          path: tools/storage-evaluation/storage-evaluation.txt
+          if-no-files-found: error
+          retention-days: 14
