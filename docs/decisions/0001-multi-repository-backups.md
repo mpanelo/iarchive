@@ -3,23 +3,28 @@
 **Proposed for review.** The [current workflow](../workflows.md) and
 [replication safeguards](../replication.md) remain in force.
 
-## Decision
+## Proposed boundary
 
 Optimize iarchive for backup and recovery. Album folders duplicate shared
-photos, and full copies per run duplicate unchanged files. Instead, store
-immutable objects once per repository and describe each backup in a portable
-snapshot. Browsing belongs in a separate read-only client.
+photos, and full copies per run duplicate unchanged files. iarchive owns
+photo identities, portable logical snapshots, whole-file verification,
+replication policy and recovery requirements. Browsing belongs in a separate
+read-only client.
+
+**The physical repository format and engine remain open.** A storage engine
+may choose its own chunking, packing, compression, encryption and snapshot
+layout. Record the choice in a separate decision after a synthetic evaluation.
 
 ## Repository and recovery
 
-- Use one versioned format on local drives and mounted SMB shares. Record
+- Use a versioned logical manifest on local drives and NAS storage. Record
   repository and replica IDs separately from mount paths and hardware evidence.
-- Key objects by the full SHA-256 of the original bytes. Deduplicate exact
-  files only. Keep distinct asset and resource records, including edits,
-  motion companions, original names, album memberships and uncertain links.
+- Record the SHA-256 and size of every original resource. Reuse complete
+  files only for exact byte matches. Keep distinct asset and resource records,
+  including edits, motion companions, names, album memberships and uncertain links.
 - Give each immutable snapshot a unique ID and UTC time. Its complete manifest
-  maps the declared source scope and resource versions to object hashes and
-  sizes. Record omissions explicitly. Keep manifests and staging outside media.
+  maps the declared source scope and resource versions to recoverable content.
+  Record omissions explicitly. Keep manifests and staging outside media.
 - Every complete replica must restore a snapshot and rebuild the local SQLite
   catalog without another drive, the original computer or cloud access.
   Validate paths and hashes on restore. Never overwrite existing files.
@@ -31,10 +36,11 @@ snapshot. Browsing belongs in a separate read-only client.
 
 Reuse a resource only when source identity, version evidence and verified
 bytes support it. Otherwise download again or report a gap. Copy missing
-objects to each destination, verify destination bytes independently and
+content to each destination, verify destination bytes independently and
 stop on conflicts. Resume interrupted transfers from checked evidence.
-Publish a completion marker last, after all referenced objects and the
-manifest are durable. Partial work never counts as a completed snapshot.
+Publish completion only after the manifest, recovery mappings and all
+referenced content are durable on that destination. Retain every physical
+snapshot needed for recovery. Partial work never counts as complete.
 
 Track completion per snapshot and destination. An offline destination stays
 pending while others can finish. Report required and desired copy counts,
@@ -54,6 +60,33 @@ Count aliases of one share once. Treat shares on one NAS as one failure
 domain by default. Configured labels and distinct paths cannot prove
 hardware independence. Report unknown topology as **NOT VERIFIED**.
 NAS copies do not qualify for the existing two-physical-drive cleanup gate.
+
+## Storage evaluation
+
+Compare the [Restic CLI](https://github.com/restic/restic) and a Rust
+integration using [rustic_core](https://github.com/rustic-rs/rustic_core).
+Evaluate the cost of subprocess and version management against library
+coupling and API stability. Test repository interoperability in both
+directions with pinned versions. Compare both with a simple whole-file
+store as a design baseline. No engine or custom format is approved.
+
+Use the same synthetic library and record pass, fail or untested for each case.
+
+1. Back up a baseline, then change 1% of resources. Include duplicate assets,
+   edits, motion companions and album-only changes. Restore both complete
+   logical snapshots. Measure staging space, bytes read and transferred,
+   storage growth, time and peak memory. Identify any full-mirror requirement.
+2. Replicate to a second repository and an SMB test share. Interrupt transfers,
+   reconnect and check that each replica can resolve its own references even
+   when engine snapshot IDs differ. Test missing and corrupt shared content.
+3. On a clean machine with one replica, documented tools and recovery keys,
+   recover the manifest and media without iarchive, the original catalog or cloud access.
+   Compare full and selective restores with independently recorded SHA-256
+   values. Rebuild the catalog and check all logical relationships.
+
+Reject designs that lose history, depend on another replica for recovery
+or cannot prove restored bytes. Prefer an existing engine if it meets these
+requirements with less long-term maintenance. Document any remaining gaps.
 
 ## Independent review
 
